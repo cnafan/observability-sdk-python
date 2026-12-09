@@ -21,19 +21,19 @@ import logging
 import math
 import threading
 import time
+import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from opentelemetry._logs.export import LogRecordExporter, LogRecordExportResult
 from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, LogRecordExporter, LogRecordExportResult
 from opentelemetry.sdk.metrics import MeterProvider as SdkMeterProvider, TraceBasedExemplarFilter
 from opentelemetry.sdk.metrics.export import (
     MetricExporter,
     MetricExportResult,
     PeriodicExportingMetricReader,
 )
-from opentelemetry.sdk.resources import SERVICE_NAME, Resource
+from opentelemetry.sdk.resources import SERVICE_NAME, OTELResourceDetector, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 
@@ -69,6 +69,10 @@ class ObservabilitySdk:
 
         self._catalog: SignalCatalog = load_catalog()
         resource = Resource.create({SERVICE_NAME: config.service_name})
+        instance_id = OTELResourceDetector().detect().attributes.get("service.instance.id")
+        if not isinstance(instance_id, str) or not instance_id.strip() or len(instance_id) > 200:
+            instance_id = str(uuid.uuid4())
+        resource = resource.merge(Resource({"service.instance.id": instance_id}))
         exporters = _build_exporters(config)
         self._span_exporter = _SwitchingSpanExporter(exporters[0], self._record_export_failure)
         self._metric_exporter = _SwitchingMetricExporter(exporters[1], self._record_export_failure)
