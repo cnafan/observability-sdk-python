@@ -1,0 +1,456 @@
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# All Rights Reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#    Licensed under the Apache License, Version 2.0 (the License); you may
+#    not use this file except in compliance with the License. You may obtain
+#    a copy of the License at
+#
+#         http://www.apache.org/licenses/LICENSE-2.0
+#
+#    Unless required by applicable law or agreed to in writing, software
+#    distributed under the License is distributed on an AS IS BASIS, WITHOUT
+#    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+#    License for the specific language governing permissions and limitations
+#    under the License.
+
+from __future__ import annotations
+
+import importlib.metadata
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from opentelemetry._logs import SeverityNumber
+from opentelemetry.trace import SpanKind, set_span_in_context
+from runtime_support import FakeLogExporter, FakeMetricExporter, FakeSpanExporter
+
+from openan_observability_sdk import (
+    A2AStreamCancellation,
+    BatchConfig,
+    ObservabilitySdk,
+    SdkConfig,
+)
+
+
+def make_exporters():
+    return FakeSpanExporter(), FakeMetricExporter(), FakeLogExporter()
+
+
+def base_config(**overrides):
+    values = {"service_name": "test-sdk", "metric_interval": 3600.0}
+    values.update(overrides)
+    return SdkConfig(**values)
+
+
+def start_with_fakes(config=None):
+    exporters = make_exporters()
+    with patch("openan_observability_sdk.sdk._build_exporters", return_value=exporters):
+        sdk = ObservabilitySdk.start(config or base_config())
+    return sdk, exporters
+
+
+def record(sdk):
+    if not sdk.enabled:
+        return
+    tracer = sdk.get_tracer_provider().get_tracer("test")
+    logger = sdk.get_logger_provider().get_logger("test")
+    meter = sdk.get_meter_provider().get_meter("test")
+    with tracer.start_as_current_span("raw-span"):
+        logger.emit(
+            body="recorded",
+            severity_number=SeverityNumber.INFO,
+            severity_text="INFO",
+            attributes={"raw.attribute": "value"},
+        )
+        meter.create_counter("raw.counter").add(1)
+
+
+def metric_points(batch):
+    points = []
+    for resource_metrics in batch.resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                points.append(metric)
+    return points
+
+
+class SdkRuntimeTest(unittest.TestCase):
+    def test_runtime_status_versions_summary_and_enabled_switch(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            self.assertEqual(
+                {"enabled": True, "closed": False, "reconfiguring": False},
+                dict(sdk.runtime_status()),
+            )
+            status = sdk.runtime_status()
+            with self.assertRaises(TypeError):
+                status["enabled"] = False
+            self.assertEqual(
+                {"a2at": "1.0.0", "agent": "1.0.0", "workflow": "1.0.0"},
+                dict(sdk.signal_definition_versions()),
+            )
+            versions = sdk.signal_definition_versions()
+            with self.assertRaises(TypeError):
+                versions["agent"] = "wrong"
+            summary = sdk.diagnostic_summary()
+            try:
+                expected_version = importlib.metadata.version("openan-observability-sdk")
+            except Exception:
+                expected_version = "unknown"
+            self.assertEqual(expected_version, summary["sdkVersion"])
+            self.assertEqual("test-sdk", summary["serviceName"])
+            self.assertEqual("http://localhost:4317", summary["endpointOrigin"])
+            self.assertEqual("builder", summary["serviceNameSource"])
+            self.assertEqual("builder", summary["metricIntervalSource"])
+            self.assertEqual("default", summary["histogramAggregationSource"])
+            with self.assertRaises(TypeError):
+                summary["protocol"] = "other"
+            with patch("importlib.metadata.version", side_effect=importlib.metadata.PackageNotFoundError):
+                self.assertEqual("unknown", sdk.diagnostic_summary()["sdkVersion"])
+
+            sdk.set_enabled(False)
+            self.assertFalse(sdk.enabled)
+            self.assertFalse(sdk.is_enabled())
+            self.assertFalse(sdk.runtime_status()["enabled"])
+            record(sdk)
+            self.assertEqual([], exporters[0].spans)
+            sdk.set_enabled(True)
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(exporters[0].spans))
+            self.assertEqual(1, len(exporters[2].logs))
+            with self.assertRaises(ValueError):
+                sdk.set_enabled(1)
+            self.assertIs(sdk.get_tracer_provider(), sdk._tracer_provider)
+            self.assertIs(sdk.get_meter_provider(), sdk._meter_provider)
+            self.assertIs(sdk.get_logger_provider(), sdk._logger_provider)
+            self.assertIs(sdk.tracer_provider, sdk._tracer_provider)
+            self.assertEqual(
+                {"trace", "metric", "log"}, set(sdk.providers)
+            )
+            self.assertIs(sdk.providers["trace"], sdk._tracer_provider)
+        finally:
+            sdk.close()
+
+    def test_close_is_idempotent_and_keeps_enabled_switch(self):
+        sdk, exporters = start_with_fakes(base_config(enabled=False))
+        self.assertFalse(sdk.enabled)
+        sdk.close()
+        sdk.close()
+        self.assertTrue(sdk.runtime_status()["closed"])
+        self.assertFalse(sdk.runtime_status()["enabled"])
+        self.assertFalse(sdk.enabled)
+        sdk.set_enabled(True)
+        self.assertTrue(sdk.enabled)
+        self.assertTrue(sdk.runtime_status()["enabled"])
+        self.assertTrue(sdk.runtime_status()["closed"])
+        sdk.set_enabled(False)
+        self.assertFalse(sdk.enabled)
+        self.assertEqual(1, exporters[0].shutdowns)
+
+    def test_flush_and_export_failure_counts(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            self.assertEqual({"trace": 0, "metric": 0, "log": 0}, dict(sdk.export_failure_counts()))
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(exporters[0].spans))
+            self.assertEqual(1, len(exporters[1].batches))
+            self.assertEqual(1, len(exporters[2].logs))
+            exporters[0].fail = True
+            record(sdk)
+            self.assertFalse(sdk.flush(5))
+            counts = sdk.export_failure_counts()
+            self.assertGreater(counts["trace"], 0)
+            self.assertEqual(0, counts["metric"])
+            self.assertEqual(0, counts["log"])
+            with self.assertRaises(TypeError):
+                counts["trace"] = 0
+            exporters[0].fail = False
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(counts, sdk.export_failure_counts())
+            with patch.object(sdk._logger_provider, "force_flush", return_value=False):
+                self.assertFalse(sdk.flush(1))
+            self.assertEqual(counts, sdk.export_failure_counts())
+            self.assertIsInstance(sdk.export_failure_counts()["trace"], int)
+            for invalid in (-1, float("nan"), float("inf"), True, "1"):
+                with self.subTest(timeout=invalid):
+                    with self.assertRaises(ValueError):
+                        sdk.flush(invalid)
+            self.assertTrue(sdk.force_flush(5))
+        finally:
+            sdk.close()
+
+    def test_per_signal_export_failures_are_counted(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            exporters[1].fail = True
+            exporters[2].fail = True
+            record(sdk)
+            self.assertFalse(sdk.flush(5))
+            counts = sdk.export_failure_counts()
+            self.assertEqual(0, counts["trace"])
+            self.assertGreater(counts["metric"], 0)
+            self.assertGreater(counts["log"], 0)
+            exporters[1].fail = False
+            exporters[2].fail = False
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(counts, sdk.export_failure_counts())
+        finally:
+            sdk.close()
+
+    def test_update_exporters_rejections(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            self.assertFalse(sdk.update_exporters(None))
+            self.assertFalse(sdk.update_exporters(base_config(endpoint="ftp://localhost:4317")))
+            self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
+            variations = [
+                {"service_name": "other"},
+                {"metric_interval": 7200.0},
+                {"histogram_aggregation": "base2_exponential_bucket_histogram"},
+                {"capture_a2a_payloads": False},
+                {"redact_sensitive_data": True},
+                {"span_batch": BatchConfig(schedule_delay=2.0)},
+                {"log_batch": BatchConfig(schedule_delay=2.0)},
+            ]
+            for override in variations:
+                with self.subTest(override=override):
+                    with patch(
+                        "openan_observability_sdk.sdk._build_exporters",
+                        side_effect=AssertionError("replacement must not be built"),
+                    ):
+                        self.assertFalse(sdk.update_exporters(base_config(**override)))
+            self.assertEqual(0, exporters[0].shutdowns)
+            self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
+
+            with patch("openan_observability_sdk.sdk._build_exporters",
+                       side_effect=RuntimeError("synthetic build failure")):
+                self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4417")))
+            self.assertFalse(sdk.runtime_status()["reconfiguring"])
+            self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
+            self.assertEqual(0, exporters[0].shutdowns)
+
+            replacement = make_exporters()
+            with patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement):
+                with patch.object(sdk._tracer_provider, "force_flush", return_value=False):
+                    self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4417")))
+            self.assertEqual(1, replacement[0].shutdowns)
+            self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
+            self.assertEqual(0, exporters[0].shutdowns)
+            self.assertFalse(sdk.runtime_status()["reconfiguring"])
+        finally:
+            sdk.close()
+        self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4418")))
+
+    def test_update_exporters_success_ignores_enabled_and_shuts_old(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            replacement = make_exporters()
+            with patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement):
+                updated = sdk.update_exporters(base_config(
+                    endpoint="http://localhost:4318", protocol="http/protobuf", headers={"x-target": "new"},
+                    export_timeout=0.5, enabled=False,
+                ))
+            self.assertTrue(updated)
+            self.assertEqual(1, exporters[0].shutdowns)
+            self.assertEqual(1, exporters[1].shutdowns)
+            self.assertEqual(1, exporters[2].shutdowns)
+            self.assertTrue(sdk.enabled)
+            self.assertEqual("http://localhost:4318", sdk.diagnostic_summary()["endpointOrigin"])
+            self.assertEqual("http/protobuf", sdk.diagnostic_summary()["protocol"])
+            self.assertEqual("http://localhost:4318", sdk._config.endpoint)
+            self.assertEqual({"x-target": "new"}, dict(sdk._config.headers))
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(replacement[0].spans))
+            self.assertEqual(0, len(exporters[0].spans[1:]))
+            self.assertFalse(sdk.runtime_status()["reconfiguring"])
+        finally:
+            sdk.close()
+
+    def test_update_exporters_old_shutdown_failure_does_not_roll_back(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            exporters[0].shutdown_raises = True
+            replacement = make_exporters()
+            with patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement):
+                updated = sdk.update_exporters(base_config(endpoint="http://localhost:4417"))
+            self.assertFalse(updated)
+            self.assertEqual("http://localhost:4417", sdk.diagnostic_summary()["endpointOrigin"])
+            self.assertEqual(1, exporters[0].shutdowns)
+            self.assertEqual(1, exporters[1].shutdowns)
+            self.assertEqual(1, exporters[2].shutdowns)
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(replacement[0].spans))
+            self.assertEqual(0, len(exporters[0].spans))
+            self.assertFalse(sdk.runtime_status()["reconfiguring"])
+        finally:
+            sdk.close()
+
+    def test_update_exporters_rejects_when_reconfiguring(self):
+        sdk, exporters = start_with_fakes()
+        entered = threading.Event()
+        release = threading.Event()
+        replacement = make_exporters()
+
+        def blocking_build(config):
+            if config.endpoint == "http://localhost:4417":
+                entered.set()
+                release.wait(5)
+            return replacement
+
+        result = {}
+        try:
+            with patch("openan_observability_sdk.sdk._build_exporters", side_effect=blocking_build):
+                thread = threading.Thread(
+                    target=lambda: result.setdefault(
+                        "first", sdk.update_exporters(base_config(endpoint="http://localhost:4417"))
+                    )
+                )
+                thread.start()
+                self.assertTrue(entered.wait(5))
+                self.assertTrue(sdk.runtime_status()["reconfiguring"])
+                self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4418")))
+                release.set()
+                thread.join(5)
+                self.assertFalse(thread.is_alive())
+            self.assertTrue(result.get("first"))
+            self.assertFalse(sdk.runtime_status()["reconfiguring"])
+        finally:
+            release.set()
+            sdk.close()
+
+    def test_close_during_update_does_not_install_replacement(self):
+        sdk, exporters = start_with_fakes()
+        entered = threading.Event()
+        release = threading.Event()
+        replacement = make_exporters()
+        original_force_flush = sdk._tracer_provider.force_flush
+
+        def blocking_force_flush(timeout_millis=30_000):
+            entered.set()
+            release.wait(5)
+            return original_force_flush(timeout_millis)
+
+        update_result = {}
+        close_result = {}
+
+        def do_update():
+            update_result["value"] = sdk.update_exporters(base_config(endpoint="http://localhost:4417"))
+
+        def do_close():
+            sdk.close()
+            close_result["done"] = True
+
+        try:
+            with patch.object(sdk._tracer_provider, "force_flush", side_effect=blocking_force_flush):
+                with patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement):
+                    update_thread = threading.Thread(target=do_update)
+                    update_thread.start()
+                    self.assertTrue(entered.wait(5))
+                    close_thread = threading.Thread(target=do_close)
+                    close_thread.start()
+                    deadline = time.monotonic() + 5
+                    while not sdk.runtime_status()["closed"] and time.monotonic() < deadline:
+                        time.sleep(0.005)
+                    self.assertTrue(sdk.runtime_status()["closed"])
+                    release.set()
+                    update_thread.join(10)
+                    close_thread.join(10)
+                    self.assertFalse(update_thread.is_alive())
+                    self.assertFalse(close_thread.is_alive())
+            self.assertFalse(update_result.get("value"))
+            self.assertTrue(close_result.get("done"))
+            self.assertEqual(1, replacement[0].shutdowns)
+            self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
+            self.assertFalse(sdk.runtime_status()["reconfiguring"])
+            self.assertEqual([], replacement[0].spans)
+            self.assertEqual([], replacement[2].logs)
+        finally:
+            release.set()
+            sdk.close()
+
+    def test_histogram_aggregation_and_exemplar_filter(self):
+        for aggregation, expected_type, expect_bucket in (
+            ("explicit_bucket_histogram", "Histogram", True),
+            ("base2_exponential_bucket_histogram", "ExponentialHistogram", False),
+        ):
+            with self.subTest(aggregation=aggregation):
+                sdk, exporters = start_with_fakes(base_config(histogram_aggregation=aggregation))
+                try:
+                    span = sdk.get_tracer_provider().get_tracer("test").start_span("raw-span")
+                    histogram = sdk.get_meter_provider().get_meter("test").create_histogram(
+                        "gen_ai.agent.a2at.task.duration", unit="s"
+                    )
+                    histogram.record(0.042, context=set_span_in_context(span))
+                    span.end()
+                    self.assertTrue(sdk.flush(5))
+                    self.assertGreaterEqual(len(exporters[1].batches), 1)
+                    metrics = metric_points(exporters[1].batches[-1])
+                    metric = next(item for item in metrics if item.name == "gen_ai.agent.a2at.task.duration")
+                    self.assertEqual("s", metric.unit)
+                    self.assertEqual(expected_type, type(metric.data).__name__)
+                    point = metric.data.data_points[0]
+                    self.assertEqual(0.042, point.sum)
+                    if expect_bucket:
+                        self.assertIn(0.05, point.explicit_bounds)
+                        self.assertEqual(1, len(point.exemplars))
+                        self.assertEqual(span.get_span_context().trace_id, point.exemplars[0].trace_id)
+                        self.assertEqual(span.get_span_context().span_id, point.exemplars[0].span_id)
+                finally:
+                    sdk.close()
+
+    def test_zero_timeouts_start_and_run(self):
+        config = base_config(
+            export_timeout=0,
+            span_batch=BatchConfig(schedule_delay=0, export_timeout=0),
+            log_batch=BatchConfig(schedule_delay=0, export_timeout=0),
+        )
+        sdk = ObservabilitySdk.start(config)
+        try:
+            self.assertTrue(sdk.enabled)
+        finally:
+            sdk.close()
+        from openan_observability_sdk.sdk import _exporter_timeout
+
+        self.assertNotEqual(0.0, _exporter_timeout(0.0))
+        self.assertEqual(2.0, _exporter_timeout(2.0))
+        sdk, exporters = start_with_fakes(config)
+        try:
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(exporters[0].spans))
+        finally:
+            sdk.close()
+
+    def test_cancellation_processor_is_registered_before_batch(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            tracer = sdk._tracer_provider.get_tracer("official")
+            with A2AStreamCancellation.make_current("Task-T"):
+                tracer.start_span("SendStreamingMessage-end", kind=SpanKind.SERVER).end()
+                tracer.start_span("unrelated", kind=SpanKind.SERVER).end()
+            self.assertTrue(sdk.flush(5))
+            spans = exporters[0].spans
+            cancelled = next(span for span in spans if span.name == "SendStreamingMessage-end")
+            self.assertEqual("SendStreamingMessage", cancelled.attributes["gen_ai.agent.a2a.operation.name"])
+            self.assertIs(True, cancelled.attributes["a2a.stream.cancelled"])
+            self.assertEqual("task-t", cancelled.attributes["gen_ai.agent.a2at.extension.name"])
+            unrelated = next(span for span in spans if span.name == "unrelated")
+            self.assertNotIn("a2a.stream.cancelled", unrelated.attributes)
+            processors = sdk._tracer_provider._active_span_processor._span_processors
+            self.assertIsInstance(processors[0], A2AStreamCancellation)
+        finally:
+            sdk.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
