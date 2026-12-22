@@ -1,6 +1,6 @@
 # OpenAN Observability SDK for Python: Development Guide
 
-[简体中文](../zh/开发指南.md) · [API Reference](api-reference.md)
+[简体中文](../zh/开发指南.md) · [Documentation index](README.md) · [API Reference](api-reference.md) · [Configuration](configuration.md) · [Signal catalog](signal-catalog.md) · [OTel mapping](otel-mapping.md) · [Operations](operations.md) · [Durable tasks](durable-task-context.md)
 
 This guide covers package development, signal definitions, and the expected contribution format.
 
@@ -22,21 +22,21 @@ The package uses OpenTelemetry Python for signal APIs and OTLP exporters. It sup
 
 | Path | Purpose |
 |---|---|
-| `src/openan_observability_sdk/config.py` | Public settings and environment resolution |
+| `src/openan_observability_sdk/config.py` | Public settings, environment resolution, PEM/DER certificate handling, and diagnostics |
 | `src/openan_observability_sdk/definitions.py` | Loads and indexes signal YAML files and derives A2A span attribute sets |
 | `src/openan_observability_sdk/_attributes.py`, `_validation.py` | Internal validation, conversion, redaction, and fixed diagnostic reasons |
 | `src/openan_observability_sdk/observability.py` | Validates and records traces, metrics, and logs; low-level A2A enrich/borrow |
 | `src/openan_observability_sdk/span.py` | `ObservationSpan` handle, status, error event, and ownership rules |
-| `src/openan_observability_sdk/sdk.py` | Creates and manages OpenTelemetry providers, OTLP exporters, and runtime diagnostics |
+| `src/openan_observability_sdk/sdk.py` | Creates and manages OpenTelemetry providers, OTLP exporters, runtime diagnostics, hard-deadline flush, and exporter updates |
 | `src/openan_observability_sdk/signal_names.py` | `SignalNames` constants matching the Java class |
-| `src/openan_observability_sdk/propagation.py`, `task_trace_context.py` | W3C trace propagation helpers and durable task carrier |
+| `src/openan_observability_sdk/propagation.py`, `task_trace_context.py` | W3C trace propagation helpers (including callback/executor wrapping) and the durable task carrier |
 | `src/openan_observability_sdk/a2a_stream_cancellation.py` | `A2AStreamCancellation` span processor |
 | `src/openan_observability_sdk/config/` | Packaged A2A-T, workflow, and agent definitions |
 | `tests/` | Self-contained unittest suite using in-memory/fake exporters |
 | `examples/` | Runnable workflow/agent and HTTP propagation examples |
-| `doc/` | English and Chinese API and development documentation |
+| `doc/` | English and Chinese API, development, configuration, signal catalog, OTel mapping, operations, and durable-task documentation |
 
-The supported public API is exported from `openan_observability_sdk`. Names beginning with an underscore are implementation details. This package ports the Java core SDK module; the Java-only adapter modules (`observability-sdk-a2a-java`, `observability-sdk-log4j2`) are intentionally not ported.
+The supported public API is exported from `openan_observability_sdk`. Names beginning with an underscore are implementation details. This package ports the Java core SDK module; the Java-only adapter modules (`observability-sdk-a2a-java`, `observability-sdk-log4j2`) are intentionally not ported. Python has no Java `Executor` interface: use `concurrent.futures.Executor` with `TraceContextPropagation.wrap_executor()`. The package does not provide durable task storage.
 
 ## 3. Initialize and close the SDK
 
@@ -54,9 +54,9 @@ with ObservabilitySdk.start(SdkConfig(service_name="diagnosis-agent")) as sdk:
 
 Call `set_enabled(False)` to stop creating new SDK signals at runtime. Spans created before the switch can still be ended and exported. `close()` is idempotent and does not clear the enabled switch.
 
-`runtime_status()` reports `enabled`, `closed`, and `reconfiguring`; `signal_definition_versions()` returns the bundled YAML versions; `diagnostic_summary()` exposes the active non-secret export settings, their sources, and `sdkVersion`; `export_failure_counts()` reports cumulative per-signal export failures. Low-level providers are available through `get_tracer_provider()`, `get_meter_provider()`, `get_logger_provider()`, matching properties, and `providers`.
+`runtime_status()` reports `enabled`, `closed`, and `reconfiguring`; `signal_definition_versions()` returns the bundled YAML versions; `diagnostic_summary()` exposes the active non-secret export settings, their sources, and `sdkVersion` (headers, paths, and TLS material are omitted); `export_failure_counts()` reports cumulative per-signal export failures that are never reset by flush or updates. Low-level providers are available through `get_tracer_provider()`, `get_meter_provider()`, `get_logger_provider()`, matching properties, and `providers`. Java exposes one `openTelemetry()` object; Python exposes these three providers separately. `close()` shuts down providers and exporters, cleans up the active configuration's temporary PEM file, is idempotent, and does not clear the enabled switch.
 
-`SdkConfig` and `BatchConfig` durations are seconds; environment duration variables remain milliseconds. `SdkConfig.export_timeout=0` is allowed (no exporter deadline), as are batch `schedule_delay=0` and `export_timeout=0`. OpenTelemetry Python requires positive batch processor timeouts, so a zero batch export timeout maps to 30000 ms; a zero SDK export timeout maps to a very large positive exporter timeout because `None` would fall back to the environment/default. `metric_interval` must be at least 1 ms. Environment headers are percent-decoded (`+` becomes a space); explicit headers are raw and normalized to lowercase names.
+`SdkConfig` and `BatchConfig` durations are seconds; environment duration variables remain milliseconds. `metric_interval` must be at least 1 ms. Current OpenTelemetry Python batch processors may ignore `export_timeout_millis`, so `BatchConfig.export_timeout` is not a reliable export deadline. A zero batch export timeout maps to 30000 ms. `SdkConfig.export_timeout` is passed to the OTLP exporters; a zero SDK export timeout maps to one year (365 days) as a practical approximation of Java's "no deadline", because `None` would fall back to the environment/default. The periodic metric reader's export timeout uses `SdkConfig.export_timeout` with zero mapped to 30000 ms. `flush(timeout)` uses daemon threads and a hard deadline; a timed-out provider flush may continue in the background. Environment headers are percent-decoded (`+` becomes a space); explicit headers are raw and normalized to lowercase names. `trusted_certificate` accepts PEM, a PEM bundle, or a DER X.509 CA and requires `https`; a blank environment value is unset, and DER is converted to a temporary PEM file for HTTP/protobuf that is cleaned up on close or replacement. Client certificates and keys are PEM only and must be supplied together. The tracer, meter, and logger use instrumentation scope `a2at.observability`.
 
 ## 4. Record signal categories
 
@@ -75,7 +75,7 @@ A2A trace names follow JSON-RPC method names, including `SendMessage`, `SendStre
 
 Task-T spans, message logs, `task.duration`, and `task.count` require a non-blank `task.type`. Task metrics also accept the optional `task.status` result dimension. All duration metrics are in seconds. Extensions export their terminal result fields on trace/log (`task.status`, `notification.result`, `authorization.result`). Workflow, step, and substep automation flags (`workflow.automated`, `workflow.step.automated`, `substep.automated`) are boolean attributes; `workflow.automated` is also a workflow metric dimension, while step/substep automation flags are trace/log only. The agent lifecycle log is `agent.lcm`.
 
-Payload and redaction policy is controlled by `capture_a2a_payloads` (default `True`) and `redact_sensitive_data` (default `False`). With capture disabled, A2A `request`/`response` attributes are omitted from trace, enrich, `span.attributes()`, and structured logs after full validation; structured `message` log bodies become `[REDACTED]`. Other logs and exception messages are unaffected. With redaction enabled, credentials and URLs are cleaned (2048-character limit for normal values, 16384 for payloads with quotes preserved), and general-log keys matching the sensitive-key pattern are masked as a whole. Structured signal rejections log only a fixed reason; invalid `trace`/`metric`/`log`/`log_record`/`span.attributes()` calls never raise.
+Payload and redaction policy is controlled by `capture_a2a_payloads` (default `True`) and `redact_sensitive_data` (default `False`). With capture disabled, A2A `request`/`response` attributes are omitted from trace, enrich, `span.attributes()`, and structured logs after full validation; structured `message` log bodies become `[REDACTED]`. Other logs and exception messages are unaffected. With redaction enabled, credentials and URLs are cleaned (2048-character limit for normal values, 16384 for payloads with quotes preserved), and general-log keys matching the sensitive-key pattern are masked as a whole. Structured signal rejections log only a fixed reason; invalid `trace`/`metric`/`log`/`log_record`/`span.attributes()` calls never raise. Update terminal state attributes such as `workflow.status`, `workflow.step.status`, and `substep.status` with `span.attributes(...)` before ending the span when the outcome should be visible on the trace.
 
 ### 4.2 Workflow
 
@@ -87,13 +87,13 @@ Agent lifecycle logs use `agent.lcm`; substep spans use the `substep.` prefix an
 
 ## 5. Trace context, errors, and runtime updates
 
-Use `TraceContextPropagation.inject` before an outbound call and `extract` (root) or `extract_to_current` (current base) before creating a receiving span. `capture()`, `run_with_extracted()`, and `wrap()` cover asynchronous callbacks and restore the worker context; `TaskTraceContext` stores only frozen `traceparent`/`tracestate` headers for durable tasks. Baggage is never propagated by these helpers. Use `with span.make_current():` when nested work needs to inherit the current span.
+Use `TraceContextPropagation.inject` before an outbound call and `extract` (root) or `extract_to_current` (current base) before creating a receiving span. `capture()`, `run_with_extracted()`, and `wrap()` cover asynchronous callbacks and restore the worker context. `wrap_consumer(context, callback)` and `wrap_bi_consumer(context, callback)` return one- and two-argument callbacks that restore the worker context after success or failure; `wrap_executor(executor)` wraps a `concurrent.futures.Executor` and captures the active context at each `submit()` or `map()` call. These map to Java `wrapConsumer`, `wrapBiConsumer`, and `wrap(Executor)`; Python has no Java `Executor` interface. `TaskTraceContext` stores only frozen `traceparent`/`tracestate` headers for durable tasks; the host owns authentication, task matching, storage, expiry, and idempotency (see the [durable-task guide](durable-task-context.md)). Baggage is never propagated by these helpers. Use `with span.make_current():` when nested work needs to inherit the current span.
 
 Calling `span.error()` only sets the error status. `span.error(exception)` adds an `exception` event with only `exception.type` and a cleaned `exception.message` (no stack trace); `span.error(None)` is rejected. An exception leaving the `ObservationSpan` context manager also marks the span as failed. `A2AStreamCancellation.make_current(extension)` marks a stream-cancel call for official server end spans. `enrich_a2a_span` and `borrow_a2a_span` let external A2A spans participate without changing their lifecycle.
 
-`update_exporters(config)` flushes and replaces exporters, accepting only endpoint, protocol, headers, export timeout, and TLS changes. Service name, metric interval, histogram aggregation, capture/redaction policy, and span/log batch settings cannot change on an existing provider; create a new SDK instance for those. `enabled` is not compared or applied. A closed/reconfiguring/failed update returns `False`; close-during-update shuts down the replacement without installing it; old exporter shutdown failure returns `False` without rollback. `diagnostic_summary()` reports the active configuration and provider-fixed sources.
+`update_exporters(config)` resolves and builds replacement exporters, drains the current providers with their `force_flush()` method, and then swaps exporters while retaining providers and instruments. It accepts only endpoint, protocol, headers, export timeout, and TLS changes. Service name, metric interval, histogram aggregation, capture/redaction policy, and span/log batch settings cannot change on an existing provider; create a new SDK instance for those. `enabled` is neither compared nor applied. The update does not call `sdk.flush()`, is not rejected by historical export failures, and does not advance the flush failure-reporting baseline. A closed, reconfiguring, invalid, build-failed, or provider-flush-failed update returns `False`; close-during-update shuts down the replacement without installing it; old exporter shutdown failure returns `False` without rollback. Temporary certificate files are cleaned up for retired or discarded configurations. `diagnostic_summary()` reports the active configuration and provider-fixed sources.
 
-`histogram_aggregation` selects explicit second-based buckets for A2A-T duration histograms (`explicit_bucket_histogram`, default) or exponential histograms for all histograms (`base2_exponential_bucket_histogram`). The meter provider uses `TraceBasedExemplarFilter`, so `metric(..., span=span)` supports trace-based exemplars. `service.instance.id` follows the Java last-match/trim/URL-decode/`+`-preserving rules with a UUID fallback; all providers share one resource and the configured service name overrides `service.name`.
+`histogram_aggregation` selects explicit second-based buckets for A2A-T duration histograms (`explicit_bucket_histogram`, default) or exponential histograms for all histograms (`base2_exponential_bucket_histogram`). The meter provider uses `TraceBasedExemplarFilter`, so `metric(..., span=span)` supports trace-based exemplars; exemplar visibility depends on sampling, the Collector, and the backend. `service.instance.id` follows the Java last-match/trim/URL-decode/`+`-preserving rules with a UUID fallback; all providers share one resource and the configured service name overrides `service.name`. The tracer, meter, and logger use instrumentation scope `a2at.observability`.
 
 ## 6. Signal definitions and compatibility
 
@@ -109,22 +109,22 @@ Each file defines its version, attributes and OpenTelemetry names, trace/log all
 
 1. Keep the definition aligned with the Java SDK.
 2. Increment the affected YAML version.
-3. Update relevant examples and both language versions of the API reference and development guide.
+3. Update relevant examples and both language versions of the API reference, signal catalog, and development guide.
 4. Treat removal or tightening of a published signal, attribute, type, required field, or metric dimension as a breaking change.
 
-The current A2A-T, agent, and workflow definition versions are all `1.0.0`. The loader mirrors the Java schema checks (duplicate keys, missing/conflicting definitions, metric protocol/type validation, named trace/log and special-trace validation). The Python package does not include the Java-only adapter modules.
+The current A2A-T, agent, and workflow definition versions are all `1.0.0`. The loader mirrors the Java schema checks (duplicate keys, missing/conflicting definitions, metric protocol/type validation, named trace/log and special-trace validation). The SDK loads these bundled resources from the installed package; there is no Python API to substitute another YAML directory. See the [signal catalog](signal-catalog.md) for the per-signal tables and the [OTel mapping](otel-mapping.md) for exported names. The Python package does not include the Java-only adapter modules.
 
 ## 7. Tests and verification
 
-The unittest suite uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. From the repository root:
+The complete code branch's self-contained unittest suite contains 99 tests and uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. This docs-only branch does not contain the source or tests; run the commands after merging with the code branch. From the repository root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m ruff check src tests
+.\.venv\Scripts\python.exe -m ruff check src tests examples
 git diff --check
 ```
 
-The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, config resolution and diagnostics, runtime/update/close races, instance identity, trace propagation, and stream cancellation.
+The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, config resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate. The tests do not establish end-to-end delivery to a real Collector or backend; see [operations](operations.md) for that verification boundary.
 
 ## 8. Commits and pull requests
 
