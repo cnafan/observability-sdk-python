@@ -17,38 +17,128 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Any, Iterator
 
-from opentelemetry.context import Context, attach, detach
+from opentelemetry.context import Context, attach, detach, get_current
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 
+class _GetterAdapter:
+    """Adapt Java-style string getters and callable getters to the OTel getter protocol."""
+
+    def __init__(self, getter: Any) -> None:
+        if hasattr(getter, "get") and callable(getter.get):
+            self._get = getter.get
+        elif callable(getter):
+            self._get = getter
+        else:
+            raise ValueError("getter must be callable or provide get(carrier, key)")
+        self._keys = getattr(getter, "keys", None)
+
+    def get(self, carrier: Any, key: str) -> list[str] | None:
+        value = self._get(carrier, key)
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, Iterable):
+            return [str(item) for item in value]
+        return None
+
+    def keys(self, carrier: Any) -> Iterable[str]:
+        if callable(self._keys):
+            return self._keys(carrier)
+        if hasattr(carrier, "keys"):
+            return carrier.keys()
+        return ("traceparent", "tracestate")
+
+
 class TraceContextPropagation:
-    """W3C Trace Context helpers for caller-owned text carriers such as HTTP headers."""
+    """W3C Trace Context helpers for caller-owned text carriers such as HTTP headers.
+
+    Only ``traceparent`` and ``tracestate`` are propagated; baggage is never
+    injected or extracted by this class.
+    """
 
     _propagator = TraceContextTextMapPropagator()
 
     @classmethod
-    def inject(cls, carrier: MutableMapping[str, str]) -> MutableMapping[str, str]:
-        """Write the current W3C trace context into ``carrier`` and return it."""
+    def inject(
+        cls, carrier: MutableMapping[str, str], context: Context | None = None
+    ) -> MutableMapping[str, str]:
+        """Write the W3C trace context from ``context`` (or the current context) into ``carrier``."""
 
         if carrier is None:
             raise ValueError("carrier is required")
-        cls._propagator.inject(carrier)
+        cls._propagator.inject(carrier, context=get_current() if context is None else context)
         return carrier
 
     @classmethod
-    @contextmanager
-    def extract_to_current(cls, carrier: Mapping[str, str]) -> Iterator[Context]:
-        """Extract W3C headers and make the resulting context current in a ``with`` block."""
+    def extract(cls, carrier: Mapping[str, str] | Any, getter: Any = None) -> Context:
+        """Extract W3C headers from the root context without inheriting worker context."""
 
         if carrier is None:
             raise ValueError("carrier is required")
-        extracted = cls._propagator.extract(carrier)
+        active_getter = _GetterAdapter(getter) if getter is not None else None
+        if active_getter is None:
+            return cls._propagator.extract(carrier, context=Context())
+        return cls._propagator.extract(carrier, context=Context(), getter=active_getter)
+
+    @classmethod
+    @contextmanager
+    def extract_to_current(cls, carrier: Mapping[str, str] | Any, getter: Any = None) -> Iterator[Context]:
+        """Extract W3C headers on top of the current context and make the result current."""
+
+        if carrier is None:
+            raise ValueError("carrier is required")
+        active_getter = _GetterAdapter(getter) if getter is not None else None
+        if active_getter is None:
+            extracted = cls._propagator.extract(carrier, context=get_current())
+        else:
+            extracted = cls._propagator.extract(carrier, context=get_current(), getter=active_getter)
         token = attach(extracted)
         try:
             yield extracted
         finally:
             detach(token)
+
+    @classmethod
+    def capture(cls) -> Context:
+        """Capture the current context for an asynchronous task."""
+
+        return get_current()
+
+    @classmethod
+    def run_with_extracted(
+        cls, carrier: Mapping[str, str] | Any, callback: Callable[[], Any], getter: Any = None
+    ) -> Any:
+        """Run ``callback`` with the carrier's root-extracted context and restore afterwards."""
+
+        if not callable(callback):
+            raise ValueError("callback is required")
+        extracted = cls.extract(carrier, getter)
+        token = attach(extracted)
+        try:
+            return callback()
+        finally:
+            detach(token)
+
+    @classmethod
+    def wrap(cls, context: Context, task: Callable[..., Any]) -> Callable[..., Any]:
+        """Return a callable that runs ``task`` in ``context`` and restores the caller's context."""
+
+        if context is None:
+            raise ValueError("context is required")
+        if not callable(task):
+            raise ValueError("task is required")
+
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            token = attach(context)
+            try:
+                return task(*args, **kwargs)
+            finally:
+                detach(token)
+
+        return wrapped
