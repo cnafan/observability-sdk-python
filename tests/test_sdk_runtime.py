@@ -277,6 +277,62 @@ class SdkRuntimeTest(unittest.TestCase):
         finally:
             sdk.close()
 
+    def test_update_exporters_ignores_prior_export_failures(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            exporters[0].fail = True
+            record(sdk)
+            self.assertFalse(sdk.flush(5))
+            counts = dict(sdk.export_failure_counts())
+            self.assertGreater(counts["trace"], 0)
+            reported = sdk._reported_failures
+            self.assertEqual(sdk._export_failures, reported)
+
+            replacement = make_exporters()
+            with patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement):
+                self.assertTrue(
+                    sdk.update_exporters(base_config(endpoint="http://localhost:4417"))
+                )
+            self.assertEqual(counts, dict(sdk.export_failure_counts()))
+            self.assertEqual(reported, sdk._reported_failures)
+            self.assertEqual(1, exporters[0].shutdowns)
+
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(replacement[0].spans))
+            self.assertEqual(reported, sdk._reported_failures)
+        finally:
+            sdk.close()
+
+    def test_update_exporters_does_not_report_unreported_failures(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            exporters[0].fail = True
+            record(sdk)
+            sdk._tracer_provider.force_flush()
+            counts = dict(sdk.export_failure_counts())
+            self.assertGreater(counts["trace"], 0)
+            self.assertEqual(0, sdk._reported_failures)
+
+            replacement = make_exporters()
+            with patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement):
+                self.assertTrue(
+                    sdk.update_exporters(base_config(endpoint="http://localhost:4417"))
+                )
+            self.assertEqual(counts, dict(sdk.export_failure_counts()))
+            self.assertEqual(0, sdk._reported_failures)
+
+            record(sdk)
+            self.assertFalse(sdk.flush(5))
+            self.assertEqual(counts, dict(sdk.export_failure_counts()))
+            self.assertEqual(sdk._export_failures, sdk._reported_failures)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(replacement[0].spans))
+        finally:
+            sdk.close()
+
     def test_update_exporters_old_shutdown_failure_does_not_roll_back(self):
         sdk, exporters = start_with_fakes()
         try:

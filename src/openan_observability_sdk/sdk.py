@@ -318,11 +318,25 @@ class ObservabilitySdk:
 
         return self.flush(timeout)
 
+    def _drain_providers(self) -> bool:
+        """Flush all providers without consulting or updating flush failure history."""
+
+        results = []
+        for provider in (self._tracer_provider, self._meter_provider, self._logger_provider):
+            try:
+                results.append(bool(provider.force_flush()))
+            except Exception:
+                results.append(False)
+        return all(results)
+
     def update_exporters(self, config: SdkConfig) -> bool:
         """Replace OTLP exporters while retaining the active providers and instruments.
 
         Only endpoint, protocol, headers, export timeout, and TLS material may
-        change. Returns False instead of raising for rejected or failed updates.
+        change. The current providers are drained with their normal
+        ``force_flush`` semantics; earlier export failures and the ``flush``
+        timeout do not reject an update. Returns False instead of raising for
+        rejected or failed updates.
         """
 
         if config is None:
@@ -346,7 +360,7 @@ class ObservabilitySdk:
             except Exception:
                 _LOG.warning("Observation exporter update rejected")
                 return False
-            if not self.flush():
+            if not self._drain_providers():
                 _shutdown_exporters(replacement)
                 return False
             retired: list[bool] = []
