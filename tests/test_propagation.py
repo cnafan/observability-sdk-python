@@ -145,6 +145,27 @@ class TraceContextPropagationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             TraceContextPropagation.wrap(get_current(), None)
 
+    def test_custom_setters_accept_objects_and_callables(self):
+        carrier = {"X-traceparent": TRACEPARENT}
+        context = TraceContextPropagation.extract(carrier, lambda c, k: c.get("X-" + k))
+        written: dict[str, str] = {}
+
+        class Setter:
+            def set(self, target, key, value):
+                target["X-" + key] = value
+
+        self.assertIs(written, TraceContextPropagation.inject(written, context, setter=Setter()))
+        self.assertEqual(TRACEPARENT, written["X-traceparent"])
+        callable_written: dict[str, str] = {}
+        TraceContextPropagation.inject(
+            callable_written,
+            context,
+            setter=lambda target, key, value: target.__setitem__("X-" + key, value),
+        )
+        self.assertEqual(TRACEPARENT, callable_written["X-traceparent"])
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.inject({}, context, setter=object())
+
     def test_wrap_runs_task_in_captured_context_and_restores_worker(self):
         with MemoryTelemetry() as telemetry:
             observe = telemetry.observe

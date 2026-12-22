@@ -55,6 +55,21 @@ class _GetterAdapter:
         return ("traceparent", "tracestate")
 
 
+class _SetterAdapter:
+    """Adapt Java-style setters and callables to the OTel setter protocol."""
+
+    def __init__(self, setter: Any) -> None:
+        if hasattr(setter, "set") and callable(setter.set):
+            self._set = setter.set
+        elif callable(setter):
+            self._set = setter
+        else:
+            raise ValueError("setter must be callable or provide set(carrier, key, value)")
+
+    def set(self, carrier: Any, key: str, value: str) -> None:
+        self._set(carrier, key, value)
+
+
 class TraceContextPropagation:
     """W3C Trace Context helpers for caller-owned text carriers such as HTTP headers.
 
@@ -66,13 +81,22 @@ class TraceContextPropagation:
 
     @classmethod
     def inject(
-        cls, carrier: MutableMapping[str, str], context: Context | None = None
-    ) -> MutableMapping[str, str]:
+        cls,
+        carrier: MutableMapping[str, str] | Any,
+        context: Context | None = None,
+        *,
+        setter: Any = None,
+    ) -> Any:
         """Write the W3C trace context from ``context`` (or the current context) into ``carrier``."""
 
         if carrier is None:
             raise ValueError("carrier is required")
-        cls._propagator.inject(carrier, context=get_current() if context is None else context)
+        active_setter = _SetterAdapter(setter) if setter is not None else None
+        active_context = get_current() if context is None else context
+        if active_setter is None:
+            cls._propagator.inject(carrier, context=active_context)
+        else:
+            cls._propagator.inject(carrier, context=active_context, setter=active_setter)
         return carrier
 
     @classmethod

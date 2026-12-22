@@ -135,7 +135,7 @@ When the official A2A implementation owns the span, enrich it with `observe.enri
 
 ## Trace context propagation
 
-Use `TraceContextPropagation` with caller-owned HTTP headers or another mapping carrier. Only W3C `traceparent` and `tracestate` are propagated; baggage is not. `extract(carrier, getter=None)` starts from the root context, while `extract_to_current(carrier, getter=None)` extracts on top of the current context. `capture()`, `run_with_extracted(carrier, callback, getter=None)`, and `wrap(context, task)` cover asynchronous work and restore the worker's previous context. Custom getters may be callables `(carrier, key)` or objects with `get(carrier, key)` (and optional `keys(carrier)`).
+Use `TraceContextPropagation` with caller-owned HTTP headers or another mapping carrier. Only W3C `traceparent` and `tracestate` are propagated; baggage is not. `inject(carrier, context=None, *, setter=None)` supports explicit contexts and custom setters. `extract(carrier, getter=None)` starts from the root context, while `extract_to_current(carrier, getter=None)` extracts on top of the current context. `capture()`, `run_with_extracted(carrier, callback, getter=None)`, and `wrap(context, task)` cover asynchronous work and restore the worker's previous context. Custom getters may be callables `(carrier, key)` or objects with `get(carrier, key)` (and optional `keys(carrier)`); custom setters may be callables `(carrier, key, value)` or objects with `set(carrier, key, value)`.
 
 ```python
 from openan_observability_sdk import ObservabilitySdk, SignalKind, TaskTraceContext, TraceContextPropagation

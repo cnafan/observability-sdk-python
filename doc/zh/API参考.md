@@ -129,7 +129,7 @@ A2A Trace 名称使用 JSON-RPC 方法名，例如 `SendMessage`、`SendStreamin
 
 ## `TraceContextPropagation` 与 `TaskTraceContext`
 
-`inject(carrier, context=None)` 从传入或当前上下文写入 W3C `traceparent`/`tracestate`。`extract(carrier, getter=None)` 从 root 上下文提取，避免继承无关的工作线程上下文；`extract_to_current(carrier, getter=None)` 以当前上下文为 base 提取并 attach，供 `with` 使用。`capture()` 返回当前上下文；`run_with_extracted(carrier, callback, getter=None)` 在 root 提取的上下文中运行回调；`wrap(context, task)` 返回在指定上下文运行并在结束后恢复的 callable。载体可以是 Mapping；自定义 getter 可以是 `(carrier, key)` 可调用对象，或带 `get(carrier, key)`（可选 `keys(carrier)`）的对象。不传播 baggage。
+`inject(carrier, context=None, *, setter=None)` 从传入或当前上下文写入 W3C `traceparent`/`tracestate`。`extract(carrier, getter=None)` 从 root 上下文提取，避免继承无关的工作线程上下文；`extract_to_current(carrier, getter=None)` 以当前上下文为 base 提取并 attach，供 `with` 使用。`capture()` 返回当前上下文；`run_with_extracted(carrier, callback, getter=None)` 在 root 提取的上下文中运行回调；`wrap(context, task)` 返回在指定上下文运行并在结束后恢复的 callable。载体可以是 Mapping；自定义 getter 可以是 `(carrier, key)` 可调用对象，或带 `get(carrier, key)`（可选 `keys(carrier)`）的对象；自定义 setter 可以是 `(carrier, key, value)` 可调用对象，或带 `set(carrier, key, value)` 的对象。不传播 baggage。
 
 `TaskTraceContext.capture(context=None)` 从当前或传入上下文只捕获 W3C Trace Header，无有效 Span 时返回 `None`。`TaskTraceContext.from_headers(headers)` 只保留 `traceparent`/`tracestate`，忽略其他字段，校验提取的 SpanContext；缺失或非法时返回 `None`。`headers` 是冻结的 `MappingProxyType`；`restore()` 从 root 上下文提取并返回远程 OpenTelemetry `Context`。
 

@@ -133,7 +133,7 @@ with ObservabilitySdk.start() as sdk:
 
 ## Trace Context 传播
 
-`TraceContextPropagation` 可用于 HTTP Header 等调用方持有的映射载体，仅传播 W3C `traceparent`/`tracestate`，不传播 baggage。`extract(carrier, getter=None)` 从 root 上下文提取；`extract_to_current(carrier, getter=None)` 在当前上下文基础上提取并 attach。`capture()`、`run_with_extracted(carrier, callback, getter=None)` 和 `wrap(context, task)` 用于异步任务，并在结束后恢复工作线程原有上下文。自定义 getter 可以是 `(carrier, key)` 可调用对象，或带 `get(carrier, key)`（可选 `keys(carrier)`）的对象。
+`TraceContextPropagation` 可用于 HTTP Header 等调用方持有的映射载体，仅传播 W3C `traceparent`/`tracestate`，不传播 baggage。`inject(carrier, context=None, *, setter=None)` 支持显式上下文和自定义 setter。`extract(carrier, getter=None)` 从 root 上下文提取；`extract_to_current(carrier, getter=None)` 在当前上下文基础上提取并 attach。`capture()`、`run_with_extracted(carrier, callback, getter=None)` 和 `wrap(context, task)` 用于异步任务，并在结束后恢复工作线程原有上下文。自定义 getter 可以是 `(carrier, key)` 可调用对象，或带 `get(carrier, key)`（可选 `keys(carrier)`）的对象；自定义 setter 可以是 `(carrier, key, value)` 可调用对象，或带 `set(carrier, key, value)` 的对象。
 
 ```python
 from openan_observability_sdk import ObservabilitySdk, SignalKind, TaskTraceContext, TraceContextPropagation
