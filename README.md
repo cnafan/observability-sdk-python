@@ -15,11 +15,11 @@ Application code ──> OpenAN SDK ──> OpenTelemetry SDK ──OTLP──> 
 
 | Category | Traces | Metrics | Logs |
 |---|---|---|---|
-| A2A / A2A-T | A2A messages, tasks, and streaming calls; Task-T, Negotiation-T, Notification-T, and Authorization-T | A2A operation and streaming metrics; eight A2A-T metrics | A2A-T message events |
-| Workflow | Workflow and step spans | Workflow duration/count and step duration | Workflow and step events |
-| Agent | Agent substep spans | Substep duration and token usage | Agent lifecycle and substep events |
+| A2A / A2A-T | A2A messages, tasks, and streaming/subscription calls; Task-T, Negotiation-T, Notification-T, and Authorization-T | A2A operation and streaming durations; seven A2A-T metrics | `message` events |
+| Workflow | Workflow and step spans | Workflow and step duration/count | `workflow` and `step` events |
+| Agent | Agent substep spans | Substep duration/count and token usage | `agent.lcm` and `substep` events |
 
-Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A configuration version is `1.0.0`, matching the Java SDK source used for this port.
+Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A-T, agent, and workflow definitions are version `1.0.0`, aligned with the Java core SDK v1.0.0. This package ports the Java core behavior and public equivalents; the Java-only adapter modules (`observability-sdk-a2a-java` and `observability-sdk-log4j2`) are not included. All duration metrics are recorded in **seconds** (the YAML unit is `s`).
 
 See the [API reference](doc/en/api-reference.md) and [development guide](doc/en/development-guide.md) for public API details and signal-definition maintenance.
 
@@ -58,7 +58,7 @@ with ObservabilitySdk.start(config) as sdk:
                 span=span,
             )
             result = {"task.type": "diagnosis", "task.status": "completed"}
-            observe.metric("task.duration", 42_000, result, span=span)
+            observe.metric("task.duration", 42.0, result, span=span)  # seconds
             observe.metric("task.count", 1, result, span=span)
             span.ok()
 
@@ -66,7 +66,7 @@ with ObservabilitySdk.start(config) as sdk:
         raise RuntimeError("OTLP flush failed or timed out")
 ```
 
-`ObservationSpan` is a context manager and ends the span on exit. Use `span.make_current()` when nested work should inherit the span through OpenTelemetry's context. `span.error(exception)` records an exception and marks the span as failed; exceptions leaving the span context manager also mark it as failed.
+`ObservationSpan` is a context manager and ends the span on exit. Use `span.make_current()` when nested work should inherit the span through OpenTelemetry's context. `span.error()` only sets the error status. `span.error(exception)` adds an `exception` event containing only `exception.type` and a cleaned `exception.message` (no stack trace) and marks the span as failed; `span.error(None)` is rejected. Exceptions leaving the span context manager also mark it as failed. `capture_a2a_payloads=False` removes A2A `request`/`response` attributes and replaces structured `message` log bodies with the literal `[REDACTED]`; other logs and exception messages are unaffected. `redact_sensitive_data` defaults to `False`; enable it to clean credentials and URLs.
 
 ## Workflow and agent signals
 
@@ -85,7 +85,8 @@ with ObservabilitySdk.start() as sdk:
         observe.metric(
             "workflow.duration",
             42.0,
-            {"workflow.type": "fault-diagnosis", "workflow.status": "completed"},
+            {"workflow.type": "fault-diagnosis", "workflow.status": "completed",
+             "workflow.automated": True},
             span=span,
         )
         observe.metric("workflow.count", 1, {
@@ -104,7 +105,7 @@ with ObservabilitySdk.start() as sdk:
         "substep.status": "active",
     }
     with observe.trace("substep.retrieve-alarms", SignalKind.INTERNAL, agent) as span:
-        observe.metric("substep.duration", 50.0, {
+        observe.metric("substep.duration", 0.05, {
             "gen_ai.agent.name": "diagnosis-agent",
             "substep.status": "success",
         }, span=span)
@@ -126,12 +127,18 @@ with ObservabilitySdk.start() as sdk:
         span.ok()
 ```
 
+## Low-level A2A helpers
+
+When the official A2A implementation owns the span, enrich it with `observe.enrich_a2a_span(span, name, attributes)`. It returns `True` only for an enabled SDK, a recording span, and a configured A2A name; it neither creates nor ends the span and does not require mandatory attributes. `observe.borrow_a2a_span(span, name, attributes)` returns an `ObservationSpan` bound to the same recording span (`owned=False`); closing or ending that handle never ends the underlying span. Both use the same extension/attribute rules as `trace()`.
+
+`A2AStreamCancellation` is registered before the batch span processor. Use `with A2AStreamCancellation.make_current("task-t"):` around the official stream subscription's cancel call; server `SendStreamingMessage-end` spans then receive `gen_ai.agent.a2a.operation.name=SendStreamingMessage`, `a2a.stream.cancelled=True`, and the optional extension name.
+
 ## Trace context propagation
 
-Use `TraceContextPropagation` with caller-owned HTTP headers or another mutable text carrier:
+Use `TraceContextPropagation` with caller-owned HTTP headers or another mapping carrier. Only W3C `traceparent` and `tracestate` are propagated; baggage is not. `extract(carrier, getter=None)` starts from the root context, while `extract_to_current(carrier, getter=None)` extracts on top of the current context. `capture()`, `run_with_extracted(carrier, callback, getter=None)`, and `wrap(context, task)` cover asynchronous work and restore the worker's previous context. Custom getters may be callables `(carrier, key)` or objects with `get(carrier, key)` (and optional `keys(carrier)`).
 
 ```python
-from openan_observability_sdk import ObservabilitySdk, SignalKind, TraceContextPropagation
+from openan_observability_sdk import ObservabilitySdk, SignalKind, TaskTraceContext, TraceContextPropagation
 
 with ObservabilitySdk.start() as sdk:
     observe = sdk.observe()
@@ -140,11 +147,18 @@ with ObservabilitySdk.start() as sdk:
     with observe.trace("SendMessage", SignalKind.CLIENT, {"operation.name": "SendMessage"}) as span:
         with span.make_current():
             TraceContextPropagation.inject(headers)
+            saved = TaskTraceContext.capture()
 
     with TraceContextPropagation.extract_to_current(headers):
         with observe.trace("SendMessage", SignalKind.SERVER, {"operation.name": "SendMessage"}) as server:
             server.ok()
+
+    # Persist only the frozen traceparent/tracestate mapping alongside a durable task.
+    if saved is not None:
+        restored = saved.restore()  # remote Context, independent of the current worker span
 ```
+
+`TaskTraceContext.from_headers(mapping)` ignores every field except `traceparent`/`tracestate`, validates the span context, and returns `None` when no valid context exists. `saved.headers` is a read-only mapping.
 
 ## OTLP configuration
 
@@ -155,19 +169,25 @@ Explicit `SdkConfig` values take precedence over OpenTelemetry environment varia
 | `endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | gRPC: `http://localhost:4317`; HTTP/protobuf: `http://localhost:4318` |
 | `protocol` | `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc`; also supports `http/protobuf` |
 | `service_name` | `OTEL_SERVICE_NAME` | `unknown_service` |
-| `metric_interval` (seconds) | `OTEL_METRIC_EXPORT_INTERVAL` (milliseconds) | `60` seconds |
+| `metric_interval` (seconds) | `OTEL_METRIC_EXPORT_INTERVAL` (milliseconds) | `60` seconds; minimum `1ms` |
 | `headers` | `OTEL_EXPORTER_OTLP_HEADERS` | no request headers |
 | `trusted_certificate` | `OTEL_EXPORTER_OTLP_CERTIFICATE` | system trust store |
-| `export_timeout` (seconds) | `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds) | `10` seconds |
+| `export_timeout` (seconds) | `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds) | `10` seconds; `0` means no exporter deadline |
+| `histogram_aggregation` | `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` | `explicit_bucket_histogram`; also `base2_exponential_bucket_histogram` |
+| `capture_a2a_payloads` | — | `True` |
+| `redact_sensitive_data` | — | `False` |
 | `enabled` | — | `True` |
-| `span_batch` | — | queue `2048`, batch `512`, delay `5s` |
-| `log_batch` | — | queue `2048`, batch `512`, delay `1s` |
+| `span_batch` / `log_batch` | — | queue `2048`, batch `512`, delay `5s` / `1s`; delays and timeouts accept `0` |
 
-For HTTP/protobuf, provide the Collector base URL; the SDK appends `/v1/traces`, `/v1/metrics`, and `/v1/logs`. For mutual TLS, set both `client_certificate` and `client_private_key`. A custom CA or client certificate requires an `https` endpoint. Environment header values must be percent-encoded; values passed through `SdkConfig.headers` are raw.
+For HTTP/protobuf, provide the Collector base URL; the SDK appends `/v1/traces`, `/v1/metrics`, and `/v1/logs`. For mutual TLS, set both `client_certificate` and `client_private_key`. A custom CA or client certificate requires an `https` endpoint. Environment header values are percent-decoded (`+` becomes a space); values passed through `SdkConfig.headers` are raw. `service.instance.id` is resolved like the Java SDK: the last matching `OTEL_RESOURCE_ATTRIBUTES` entry (trimmed, URL-decoded, `+` preserved) wins; blank, invalid, or longer-than-200 values fall back to a UUID. All providers share one resource and `service.name` is always the configured service name.
 
-`SdkConfig` batch `export_timeout` values are accepted for API parity. The current OpenTelemetry Python batch processors do not pass that value to their exporters; use `SdkConfig.export_timeout` to set the OTLP exporter timeout.
+`histogram_aggregation=explicit_bucket_histogram` applies second-based boundaries to the five A2A-T duration histograms; `base2_exponential_bucket_histogram` applies exponential histograms to all histograms. The meter provider uses `TraceBasedExemplarFilter`, so `observe.metric(..., span=span)` can attach trace-based exemplars. The SDK uses `TraceBasedExemplarFilter` together with the OTLP metric exporter; exemplar visibility depends on the Collector/backend.
 
-Use `sdk.set_enabled(False)` to stop new SDK records at runtime. Existing spans can still be ended and exported. `sdk.update_exporters(config)` replaces OTLP exporters only when the service name, metric interval, and batch settings match the active providers.
+OpenTelemetry Python requires a positive batch processor timeout, so `BatchConfig.export_timeout=0` maps to the processor default (30000 ms). `SdkConfig.export_timeout=0` is mapped to a very large positive exporter timeout because `None` would fall back to the environment/default; it is a practical approximation of Java's "no deadline", not a literal infinite timeout.
+
+Use `sdk.set_enabled(False)` to stop new SDK records at runtime; `close()` does not clear the enabled switch. `sdk.update_exporters(config)` replaces OTLP exporters after flushing. It accepts only endpoint, protocol, headers, export timeout, and TLS changes; service name, metric interval, histogram aggregation, capture/redaction policy, and span/log batch settings are fixed for a running provider. `enabled` is not compared or applied. It returns `False` (without raising) for rejected, failed, or closed updates; an old exporter shutdown failure returns `False` without rolling back the replacement.
+
+Runtime diagnostics: `sdk.runtime_status()` (`enabled`, `closed`, `reconfiguring`), `sdk.signal_definition_versions()`, `sdk.diagnostic_summary()` (adds `sdkVersion` and provider-fixed source fields), and `sdk.export_failure_counts()` (`trace`, `metric`, `log`, cumulative and never reset). `SdkConfig.diagnostic_summary(environ=None)` exposes non-secret settings and their `builder`/`environment`/`default` sources. `flush(timeout)` returns `False` on a provider flush failure/timeout or new exporter failures since the previous flush; `force_flush()` is an alias. Low-level providers are available through `sdk.get_tracer_provider()`, `get_meter_provider()`, `get_logger_provider()`, the matching properties, and the immutable `sdk.providers` mapping; `observe` exposes the same getters when created by the SDK.
 
 ## Development
 
@@ -177,7 +197,14 @@ Install the package in editable mode:
 python -m pip install -e .
 ```
 
-Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference and development guide.
+Run the self-contained test suite and lint check (no Collector or network access is required):
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m ruff check src tests
+```
+
+Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference and development guide. The Python package ports only the Java core module; Java-specific adapters are out of scope.
 
 ## License
 
