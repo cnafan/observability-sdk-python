@@ -188,9 +188,9 @@ class ObservabilitySdk:
         }
         supported_options = inspect.signature(Observability).parameters
         self._observability = Observability(
-            tracer=self._tracer_provider.get_tracer("openan.observability"),
-            meter=self._meter_provider.get_meter("openan.observability"),
-            logger=self._logger_provider.get_logger("openan.observability"),
+            tracer=self._tracer_provider.get_tracer("a2at.observability"),
+            meter=self._meter_provider.get_meter("a2at.observability"),
+            logger=self._logger_provider.get_logger("a2at.observability"),
             catalog=self._catalog,
             enabled=self._enabled,
             **{name: value for name, value in observability_options.items() if name in supported_options},

@@ -30,8 +30,10 @@ from runtime_support import FakeLogExporter, FakeMetricExporter, FakeSpanExporte
 from openan_observability_sdk import (
     A2AStreamCancellation,
     BatchConfig,
+    LogSeverity,
     ObservabilitySdk,
     SdkConfig,
+    SignalKind,
 )
 
 
@@ -407,6 +409,42 @@ class SdkRuntimeTest(unittest.TestCase):
                         self.assertEqual(span.get_span_context().span_id, point.exemplars[0].span_id)
                 finally:
                     sdk.close()
+
+    def test_instrumentation_scope_names_match_java(self):
+        sdk, exporters = start_with_fakes()
+        try:
+            observe = sdk.observe()
+            with observe.trace(
+                "SendMessage",
+                SignalKind.CLIENT,
+                {"extension.name": "task-t", "task.type": "diagnosis"},
+            ) as span:
+                observe.metric("task.count", 1, {"task.type": "diagnosis"})
+                observe.log(
+                    "agent.lcm",
+                    LogSeverity.INFO,
+                    "agent online",
+                    {
+                        "gen_ai.agent.name": "diagnosis-agent",
+                        "agent.role": "diagnosis",
+                        "agent.skills": ["retrieve", "reason"],
+                        "agent.state": "online",
+                    },
+                )
+                span.ok()
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(exporters[0].spans))
+            self.assertEqual("a2at.observability", exporters[0].spans[0].instrumentation_scope.name)
+            metric_scopes = [
+                scope_metrics.scope.name
+                for resource_metrics in exporters[1].batches[-1].resource_metrics
+                for scope_metrics in resource_metrics.scope_metrics
+            ]
+            self.assertEqual(["a2at.observability"], metric_scopes)
+            self.assertEqual(1, len(exporters[2].logs))
+            self.assertEqual("a2at.observability", exporters[2].logs[0].instrumentation_scope.name)
+        finally:
+            sdk.close()
 
     def test_zero_timeouts_start_and_run(self):
         config = base_config(
