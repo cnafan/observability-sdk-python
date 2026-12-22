@@ -47,8 +47,12 @@ _SOURCE_KEYS = (
 class BatchConfig:
     """Batch processor settings for spans or log records.
 
-    Durations are non-negative seconds. Zero means no wait for the schedule
-    delay and no exporter deadline for the processor timeout.
+    Durations are non-negative seconds. Zero ``schedule_delay`` exports as soon
+    as possible. A zero ``export_timeout`` is mapped to the default 30000 ms,
+    because OpenTelemetry Python treats ``None`` as "use the default". Current
+    OpenTelemetry Python batch processors may ignore this timeout value, so it
+    is not a reliable exporter deadline; ``SdkConfig.export_timeout`` controls
+    the actual exporter deadline.
     """
 
     max_queue_size: int = 2048
