@@ -31,12 +31,9 @@ class Handler(BaseHTTPRequestHandler):
         with TraceContextPropagation.extract_to_current(self.headers):
             with observe.trace("SendMessage", SignalKind.SERVER, attributes(run_id)) as span:
                 self.rfile.read(int(self.headers.get("Content-Length", "0")))
-                observe.metric(
-                    "task.count",
-                    1,
-                    {"task.type": "diagnosis", "task.status": "completed"},
-                    span=span,
-                )
+                result = {"task.type": "diagnosis", "task.status": "completed"}
+                observe.metric("task.duration", 0.125, result, span=span)  # seconds
+                observe.metric("task.count", 1, result, span=span)
                 observe.log(
                     "message",
                     LogSeverity.INFO,

@@ -17,26 +17,28 @@
 
 from openan_observability_sdk import LogSeverity, ObservabilitySdk, SignalKind
 
-
 with ObservabilitySdk.start() as sdk:
     observe = sdk.observe()
     workflow = {
         "workflow.id": "wf-001",
         "workflow.type": "fault-diagnosis",
         "workflow.status": "running",
+        "workflow.automated": True,
     }
 
     with observe.trace("workflow", SignalKind.INTERNAL, workflow) as workflow_span:
         observe.metric(
             "workflow.duration",
-            42.0,
-            {"workflow.type": "fault-diagnosis", "workflow.status": "completed"},
+            42.0,  # seconds
+            {"workflow.type": "fault-diagnosis", "workflow.status": "completed",
+             "workflow.automated": True},
             span=workflow_span,
         )
         observe.metric(
             "workflow.count",
             1,
-            {"workflow.type": "fault-diagnosis", "workflow.status": "completed"},
+            {"workflow.type": "fault-diagnosis", "workflow.status": "completed",
+             "workflow.automated": True},
             span=workflow_span,
         )
         observe.log(
@@ -52,19 +54,26 @@ with ObservabilitySdk.start() as sdk:
         "gen_ai.agent.name": "diagnosis-agent",
         "agent.role": "diagnostician",
         "agent.skills": ["alarm-analysis", "fault-localization"],
-        "agent.state": "completed",
+        "agent.state": "online",
     }
-    observe.log("agent", LogSeverity.INFO, "agent completed", agent)
+    observe.log("agent.lcm", LogSeverity.INFO, "agent online", agent)
 
     substep = {
         "gen_ai.agent.name": "diagnosis-agent",
         "substep.name": "retrieve-alarms",
         "substep.status": "completed",
+        "substep.automated": True,
     }
     with observe.trace("substep.retrieve-alarms", SignalKind.INTERNAL, substep) as substep_span:
         observe.metric(
             "substep.duration",
-            50.0,
+            0.05,  # seconds
+            {"gen_ai.agent.name": "diagnosis-agent", "substep.status": "success"},
+            span=substep_span,
+        )
+        observe.metric(
+            "substep.count",
+            1,
             {"gen_ai.agent.name": "diagnosis-agent", "substep.status": "success"},
             span=substep_span,
         )
