@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from concurrent.futures import Executor
 from contextlib import contextmanager
 from typing import Any, Iterator
 
@@ -157,12 +158,78 @@ class TraceContextPropagation:
             raise ValueError("context is required")
         if not callable(task):
             raise ValueError("task is required")
+        return _contextual_callable(context, task)
 
-        def wrapped(*args: Any, **kwargs: Any) -> Any:
-            token = attach(context)
-            try:
-                return task(*args, **kwargs)
-            finally:
-                detach(token)
+    @classmethod
+    def wrap_consumer(cls, context: Context, callback: Callable[[Any], Any]) -> Callable[[Any], Any]:
+        """Return a one-argument callback that runs in ``context`` and restores the caller's context."""
 
-        return wrapped
+        if context is None:
+            raise ValueError("context is required")
+        if not callable(callback):
+            raise ValueError("callback is required")
+        wrapped = _contextual_callable(context, callback)
+
+        def consumer(value: Any) -> Any:
+            return wrapped(value)
+
+        return consumer
+
+    @classmethod
+    def wrap_bi_consumer(
+        cls, context: Context, callback: Callable[[Any, Any], Any]
+    ) -> Callable[[Any, Any], Any]:
+        """Return a two-argument callback that runs in ``context`` and restores the caller's context."""
+
+        if context is None:
+            raise ValueError("context is required")
+        if not callable(callback):
+            raise ValueError("callback is required")
+        wrapped = _contextual_callable(context, callback)
+
+        def bi_consumer(first: Any, second: Any) -> Any:
+            return wrapped(first, second)
+
+        return bi_consumer
+
+    @classmethod
+    def wrap_executor(cls, executor: Executor) -> Executor:
+        """Return an executor that captures the active context at each submit or map call."""
+
+        if executor is None or not all(
+            callable(getattr(executor, name, None)) for name in ("submit", "map", "shutdown")
+        ):
+            raise ValueError("executor must provide submit, map, and shutdown")
+        return _ContextExecutor(executor)
+
+
+def _contextual_callable(context: Context, callback: Callable[..., Any]) -> Callable[..., Any]:
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        token = attach(context)
+        try:
+            return callback(*args, **kwargs)
+        finally:
+            detach(token)
+
+    return wrapped
+
+
+class _ContextExecutor(Executor):
+    """Executor proxy that runs work under the context active at submit or map time."""
+
+    def __init__(self, executor: Executor) -> None:
+        self._executor = executor
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        context = TraceContextPropagation.capture()
+        return self._executor.submit(_contextual_callable(context, fn), *args, **kwargs)
+
+    def map(self, fn: Callable[..., Any], *iterables: Iterable[Any], **kwargs: Any) -> Iterator[Any]:
+        context = TraceContextPropagation.capture()
+        return self._executor.map(_contextual_callable(context, fn), *iterables, **kwargs)
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        self._executor.shutdown(wait=wait, cancel_futures=cancel_futures)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._executor, name)

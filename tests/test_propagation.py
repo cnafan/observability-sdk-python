@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import threading
 import unittest
+from concurrent.futures import Executor, ThreadPoolExecutor
 from typing import Any
 
 from opentelemetry import baggage
@@ -233,6 +234,166 @@ class TraceContextPropagationTest(unittest.TestCase):
             self.assertEqual(2, len(spans))
             server = next(span for span in spans if span.parent and span.parent.span_id == root_context.span_id)
             self.assertEqual(root_context.trace_id, server.context.trace_id)
+
+    def test_wrap_consumer_and_bi_consumer_restore_context_after_success_and_error(self):
+        with _TraceRecorder() as telemetry:
+            with telemetry.tracer.start_as_current_span("root", end_on_exit=False) as root:
+                captured = TraceContextPropagation.capture()
+            root_context = root.get_span_context()
+            seen: list[tuple[str, Any, int]] = []
+            errors: list[str] = []
+            results: dict[str, Any] = {}
+
+            def consumer(value):
+                seen.append(("consumer", value, get_current_span().get_span_context().span_id))
+                telemetry.tracer.start_span("consumer-child").end()
+                return value * 2
+
+            def bi_consumer(value, error):
+                seen.append(("bi", (value, error), get_current_span().get_span_context().span_id))
+                telemetry.tracer.start_span("bi-child").end()
+                return value
+
+            def failing_consumer(value):
+                raise RuntimeError("consumer failed")
+
+            def failing_bi_consumer(value, error):
+                raise RuntimeError("bi consumer failed")
+
+            wrapped_consumer = TraceContextPropagation.wrap_consumer(captured, consumer)
+            wrapped_bi = TraceContextPropagation.wrap_bi_consumer(captured, bi_consumer)
+            failing = TraceContextPropagation.wrap_consumer(captured, failing_consumer)
+            failing_bi = TraceContextPropagation.wrap_bi_consumer(captured, failing_bi_consumer)
+
+            def worker():
+                results["consumer"] = wrapped_consumer(5)
+                results["valid_after_consumer"] = get_current_span().get_span_context().is_valid
+                try:
+                    failing("boom")
+                except RuntimeError:
+                    errors.append("consumer")
+                results["valid_after_consumer_error"] = get_current_span().get_span_context().is_valid
+                results["bi"] = wrapped_bi("ok", None)
+                results["valid_after_bi"] = get_current_span().get_span_context().is_valid
+                try:
+                    failing_bi("boom", None)
+                except RuntimeError:
+                    errors.append("bi")
+                results["valid_after_bi_error"] = get_current_span().get_span_context().is_valid
+
+            thread = threading.Thread(target=worker)
+            thread.start()
+            thread.join(5)
+            root.end()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(10, results["consumer"])
+            self.assertEqual("ok", results["bi"])
+            self.assertEqual(["consumer", "bi"], errors)
+            self.assertFalse(results["valid_after_consumer"])
+            self.assertFalse(results["valid_after_consumer_error"])
+            self.assertFalse(results["valid_after_bi"])
+            self.assertFalse(results["valid_after_bi_error"])
+            self.assertEqual(
+                [
+                    ("consumer", 5, root_context.span_id),
+                    ("bi", ("ok", None), root_context.span_id),
+                ],
+                seen,
+            )
+            children = {
+                span.name: span
+                for span in telemetry.spans()
+                if span.name in {"consumer-child", "bi-child"}
+            }
+            self.assertEqual({"consumer-child", "bi-child"}, set(children))
+            for child in children.values():
+                self.assertEqual(root_context.trace_id, child.context.trace_id)
+                self.assertEqual(root_context.span_id, child.parent.span_id)
+
+    def test_wrap_helpers_validate_arguments(self):
+        context = get_current()
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.wrap_consumer(None, lambda value: value)
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.wrap_consumer(context, None)
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.wrap_consumer(context, "not-callable")
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.wrap_bi_consumer(None, lambda first, second: None)
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.wrap_bi_consumer(context, None)
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.wrap_bi_consumer(context, 1)
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.wrap_executor(None)
+        with self.assertRaises(ValueError):
+            TraceContextPropagation.wrap_executor(object())
+
+    def test_wrap_executor_captures_context_per_submit_and_map(self):
+        with _TraceRecorder() as telemetry:
+            executor = ThreadPoolExecutor(max_workers=1)
+            executor.marker = "preserved"
+            wrapped = TraceContextPropagation.wrap_executor(executor)
+            try:
+                self.assertIsInstance(wrapped, Executor)
+                self.assertEqual("preserved", wrapped.marker)
+                self.assertEqual(1, wrapped._max_workers)
+                seen: dict[str, int | None] = {}
+
+                def observe(label):
+                    span = get_current_span().get_span_context()
+                    seen[label] = span.span_id if span.is_valid else None
+                    telemetry.tracer.start_span(f"child-{label}").end()
+                    return label.upper()
+
+                with telemetry.tracer.start_as_current_span("first", end_on_exit=False) as first:
+                    future_one = wrapped.submit(observe, "one")
+                with telemetry.tracer.start_as_current_span("second", end_on_exit=False) as second:
+                    future_two = wrapped.submit(observe, "two")
+                with telemetry.tracer.start_as_current_span("third", end_on_exit=False) as third:
+                    mapped = list(wrapped.map(observe, ["three", "four"]))
+                self.assertEqual("ONE", future_one.result(5))
+                self.assertEqual("TWO", future_two.result(5))
+                self.assertEqual(["THREE", "FOUR"], mapped)
+                first_id = first.get_span_context().span_id
+                second_id = second.get_span_context().span_id
+                third_id = third.get_span_context().span_id
+                self.assertEqual(
+                    {"one": first_id, "two": second_id, "three": third_id, "four": third_id},
+                    seen,
+                )
+                self.assertFalse(
+                    executor.submit(
+                        lambda: get_current_span().get_span_context().is_valid
+                    ).result(5)
+                )
+                failed = wrapped.submit(lambda: 1 / 0)
+                with self.assertRaises(ZeroDivisionError):
+                    failed.result(5)
+                self.assertFalse(
+                    executor.submit(
+                        lambda: get_current_span().get_span_context().is_valid
+                    ).result(5)
+                )
+                first.end()
+                second.end()
+                third.end()
+                children = {
+                    span.name: span
+                    for span in telemetry.spans()
+                    if span.name.startswith("child-")
+                }
+                self.assertEqual(
+                    {"child-one", "child-two", "child-three", "child-four"},
+                    set(children),
+                )
+                self.assertEqual(first_id, children["child-one"].parent.span_id)
+                self.assertEqual(second_id, children["child-two"].parent.span_id)
+                self.assertEqual(third_id, children["child-three"].parent.span_id)
+                self.assertEqual(third_id, children["child-four"].parent.span_id)
+            finally:
+                wrapped.shutdown(wait=True)
+            self.assertTrue(executor._shutdown)
 
 
 class TaskTraceContextTest(unittest.TestCase):
