@@ -417,7 +417,6 @@ class ObservabilitySdk:
                 except Exception:
                     _LOG.warning("Observation provider shutdown failed")
             _discard_temporary_certificate(self._config)
-            _discard_temporary_certificate(self._provider_config)
 
     def __enter__(self) -> ObservabilitySdk:
         return self
