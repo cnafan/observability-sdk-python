@@ -1,3 +1,20 @@
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# All Rights Reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#    Licensed under the Apache License, Version 2.0 (the License); you may
+#    not use this file except in compliance with the License. You may obtain
+#    a copy of the License at
+#
+#         http://www.apache.org/licenses/LICENSE-2.0
+#
+#    Unless required by applicable law or agreed to in writing, software
+#    distributed under the License is distributed on an AS IS BASIS, WITHOUT
+#    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+#    License for the specific language governing permissions and limitations
+#    under the License.
+
 from __future__ import annotations
 
 import math
@@ -8,15 +25,30 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
-from urllib.parse import unquote_plus, urlsplit
-
+from urllib.parse import urlsplit
 
 _HEADER_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]*\Z")
+_INTEGER = re.compile(r"[+-]?[0-9]+\Z")
+_HEX = frozenset("0123456789abcdefABCDEF")
+_HISTOGRAM_AGGREGATIONS = frozenset({"explicit_bucket_histogram", "base2_exponential_bucket_histogram"})
+_SOURCE_KEYS = (
+    "endpoint",
+    "protocol",
+    "serviceName",
+    "metricInterval",
+    "histogramAggregation",
+    "exportTimeout",
+    "headers",
+)
 
 
 @dataclass(frozen=True, slots=True)
 class BatchConfig:
-    """Batch processor settings for spans or log records."""
+    """Batch processor settings for spans or log records.
+
+    Durations are non-negative seconds. Zero means no wait for the schedule
+    delay and no exporter deadline for the processor timeout.
+    """
 
     max_queue_size: int = 2048
     max_export_batch_size: int = 512
@@ -32,7 +64,7 @@ class BatchConfig:
             or self.max_export_batch_size > self.max_queue_size
         ):
             raise ValueError("max_export_batch_size must be positive and no larger than max_queue_size")
-        _validate_seconds(self.schedule_delay, "schedule_delay", allow_zero=False, min_millisecond=True)
+        _validate_seconds(self.schedule_delay, "schedule_delay", allow_zero=True, min_millisecond=False)
         _validate_seconds(self.export_timeout, "export_timeout", allow_zero=True, min_millisecond=False)
 
 
@@ -57,9 +89,21 @@ class SdkConfig:
     enabled: bool = True
     span_batch: BatchConfig = field(default_factory=BatchConfig)
     log_batch: BatchConfig = field(default_factory=lambda: BatchConfig(schedule_delay=1.0))
+    histogram_aggregation: str | None = None
+    capture_a2a_payloads: bool = True
+    redact_sensitive_data: bool = False
 
     def resolve(self, environ: Mapping[str, str] | None = None) -> ResolvedSdkConfig:
         env = os.environ if environ is None else environ
+        if not isinstance(self.enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        if not isinstance(self.capture_a2a_payloads, bool):
+            raise ValueError("capture_a2a_payloads must be a boolean")
+        if not isinstance(self.redact_sensitive_data, bool):
+            raise ValueError("redact_sensitive_data must be a boolean")
+        if not isinstance(self.span_batch, BatchConfig) or not isinstance(self.log_batch, BatchConfig):
+            raise ValueError("span_batch and log_batch must be BatchConfig instances")
+
         protocol_value = _select(self.protocol, env.get("OTEL_EXPORTER_OTLP_PROTOCOL"), "grpc")
         if not isinstance(protocol_value, str):
             raise ValueError("Invalid OTEL_EXPORTER_OTLP_PROTOCOL")
@@ -71,7 +115,11 @@ class SdkConfig:
         endpoint = _select(self.endpoint, env.get("OTEL_EXPORTER_OTLP_ENDPOINT"), default_endpoint)
         if not isinstance(endpoint, str):
             raise ValueError("Invalid OTEL_EXPORTER_OTLP_ENDPOINT")
-        parsed_endpoint = urlsplit(endpoint)
+        try:
+            parsed_endpoint = urlsplit(endpoint)
+            port = parsed_endpoint.port
+        except ValueError as error:
+            raise ValueError("Invalid OTEL_EXPORTER_OTLP_ENDPOINT") from error
         if (
             parsed_endpoint.scheme.lower() not in {"http", "https"}
             or not parsed_endpoint.hostname
@@ -81,11 +129,19 @@ class SdkConfig:
             or parsed_endpoint.fragment
         ):
             raise ValueError("Invalid OTEL_EXPORTER_OTLP_ENDPOINT")
-        try:
-            parsed_endpoint.port
-        except ValueError as error:
-            raise ValueError("Invalid OTEL_EXPORTER_OTLP_ENDPOINT") from error
+        del port
         endpoint = endpoint.rstrip("/")
+
+        histogram_value = _select(
+            self.histogram_aggregation,
+            env.get("OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION"),
+            "explicit_bucket_histogram",
+        )
+        if not isinstance(histogram_value, str):
+            raise ValueError("Invalid OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION")
+        histogram_aggregation = histogram_value.lower()
+        if histogram_aggregation not in _HISTOGRAM_AGGREGATIONS:
+            raise ValueError("Invalid OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION")
 
         if self.service_name is not None:
             if not isinstance(self.service_name, str) or not self.service_name.strip():
@@ -96,29 +152,47 @@ class SdkConfig:
         if not isinstance(service_name, str):
             raise ValueError("Invalid OTEL_SERVICE_NAME")
 
-        if not isinstance(self.enabled, bool):
-            raise ValueError("enabled must be a boolean")
-
         if self.metric_interval is not None:
-            metric_interval = _validate_seconds(
-                self.metric_interval, "metric_interval", allow_zero=False, min_millisecond=True
+            metric_interval = _setting_seconds(
+                self.metric_interval,
+                "Invalid OTEL_METRIC_EXPORT_INTERVAL",
+                allow_zero=False,
+                min_millisecond=True,
             )
         else:
-            metric_interval = _milliseconds(env.get("OTEL_METRIC_EXPORT_INTERVAL"), 60_000) / 1000.0
-        if not math.isfinite(metric_interval) or metric_interval < 0.001:
-            raise ValueError("Invalid OTEL_METRIC_EXPORT_INTERVAL")
+            metric_interval = (
+                _milliseconds(
+                    env.get("OTEL_METRIC_EXPORT_INTERVAL"), 60_000, "Invalid OTEL_METRIC_EXPORT_INTERVAL"
+                )
+                / 1000.0
+            )
+            if not math.isfinite(metric_interval) or metric_interval < 0.001:
+                raise ValueError("Invalid OTEL_METRIC_EXPORT_INTERVAL")
 
         if self.export_timeout is not None:
-            export_timeout = _validate_seconds(
-                self.export_timeout, "export_timeout", allow_zero=False, min_millisecond=True
+            export_timeout = _setting_seconds(
+                self.export_timeout,
+                "Invalid OTLP export timeout",
+                allow_zero=True,
+                min_millisecond=True,
             )
         else:
-            export_timeout = _milliseconds(env.get("OTEL_EXPORTER_OTLP_TIMEOUT"), 10_000) / 1000.0
-        if not math.isfinite(export_timeout) or export_timeout < 0.001:
-            raise ValueError("Invalid OTEL_EXPORTER_OTLP_TIMEOUT")
+            export_timeout = (
+                _milliseconds(
+                    env.get("OTEL_EXPORTER_OTLP_TIMEOUT"), 10_000, "Invalid OTLP export timeout"
+                )
+                / 1000.0
+            )
+            if not math.isfinite(export_timeout) or export_timeout < 0:
+                raise ValueError("Invalid OTLP export timeout")
 
         if self.headers is not None:
-            configured_headers = dict(self.headers)
+            if not isinstance(self.headers, Mapping):
+                raise ValueError("Invalid OTLP request headers")
+            try:
+                configured_headers = dict(self.headers)
+            except (TypeError, ValueError) as error:
+                raise ValueError("Invalid OTLP request headers") from error
         else:
             configured_headers = _parse_headers(env.get("OTEL_EXPORTER_OTLP_HEADERS"))
         normalized_headers = _normalize_headers(configured_headers)
@@ -126,13 +200,19 @@ class SdkConfig:
         ca_path_value = self.trusted_certificate
         if ca_path_value is None:
             ca_path_value = env.get("OTEL_EXPORTER_OTLP_CERTIFICATE")
-        ca_path = Path(ca_path_value) if ca_path_value is not None else None
+        try:
+            ca_path = Path(ca_path_value) if ca_path_value is not None else None
+        except TypeError as error:
+            raise ValueError("Invalid OTEL_EXPORTER_OTLP_CERTIFICATE") from error
         if ca_path is not None and parsed_endpoint.scheme.lower() != "https":
             raise ValueError("OTEL_EXPORTER_OTLP_CERTIFICATE requires an https endpoint")
         ca_data = _read_certificate(ca_path, "Invalid OTEL_EXPORTER_OTLP_CERTIFICATE") if ca_path else None
 
-        certificate_path = Path(self.client_certificate) if self.client_certificate is not None else None
-        private_key_path = Path(self.client_private_key) if self.client_private_key is not None else None
+        try:
+            certificate_path = Path(self.client_certificate) if self.client_certificate is not None else None
+            private_key_path = Path(self.client_private_key) if self.client_private_key is not None else None
+        except TypeError as error:
+            raise ValueError("Invalid OTLP client certificate") from error
         if (certificate_path is None) != (private_key_path is None):
             raise ValueError("Client certificate and private key must be configured together")
         if certificate_path is not None:
@@ -149,6 +229,18 @@ class SdkConfig:
             certificate_data = None
             private_key_data = None
 
+        sources = {
+            "endpoint": _source(self.endpoint, env.get("OTEL_EXPORTER_OTLP_ENDPOINT")),
+            "protocol": _source(self.protocol, env.get("OTEL_EXPORTER_OTLP_PROTOCOL")),
+            "serviceName": _source(self.service_name, env.get("OTEL_SERVICE_NAME")),
+            "metricInterval": _source(self.metric_interval, env.get("OTEL_METRIC_EXPORT_INTERVAL")),
+            "histogramAggregation": _source(
+                self.histogram_aggregation,
+                env.get("OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION"),
+            ),
+            "exportTimeout": _source(self.export_timeout, env.get("OTEL_EXPORTER_OTLP_TIMEOUT")),
+            "headers": _source(self.headers, env.get("OTEL_EXPORTER_OTLP_HEADERS")),
+        }
         return ResolvedSdkConfig(
             endpoint=endpoint,
             protocol=protocol,
@@ -162,10 +254,19 @@ class SdkConfig:
             client_certificate_data=certificate_data,
             client_private_key=private_key_path,
             client_private_key_data=private_key_data,
-            enabled=bool(self.enabled),
+            enabled=self.enabled,
             span_batch=self.span_batch,
             log_batch=self.log_batch,
+            histogram_aggregation=histogram_aggregation,
+            capture_a2a_payloads=self.capture_a2a_payloads,
+            redact_sensitive_data=self.redact_sensitive_data,
+            sources=MappingProxyType(sources),
         )
+
+    def diagnostic_summary(self, environ: Mapping[str, str] | None = None) -> Mapping[str, str]:
+        """Return non-secret settings and their origins as an immutable snapshot."""
+
+        return self.resolve(environ).diagnostic_summary()
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +286,60 @@ class ResolvedSdkConfig:
     enabled: bool
     span_batch: BatchConfig
     log_batch: BatchConfig
+    histogram_aggregation: str = "explicit_bucket_histogram"
+    capture_a2a_payloads: bool = True
+    redact_sensitive_data: bool = False
+    sources: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def endpoint_source(self) -> str:
+        return self.sources.get("endpoint", "default")
+
+    @property
+    def protocol_source(self) -> str:
+        return self.sources.get("protocol", "default")
+
+    @property
+    def service_name_source(self) -> str:
+        return self.sources.get("serviceName", "default")
+
+    @property
+    def metric_interval_source(self) -> str:
+        return self.sources.get("metricInterval", "default")
+
+    @property
+    def histogram_aggregation_source(self) -> str:
+        return self.sources.get("histogramAggregation", "default")
+
+    @property
+    def export_timeout_source(self) -> str:
+        return self.sources.get("exportTimeout", "default")
+
+    @property
+    def headers_source(self) -> str:
+        return self.sources.get("headers", "default")
+
+    def diagnostic_summary(self) -> Mapping[str, str]:
+        """Return non-secret settings and their origins as an immutable snapshot."""
+
+        summary = {
+            "endpointOrigin": _endpoint_origin(self.endpoint),
+            "protocol": self.protocol,
+            "serviceName": self.service_name,
+            "metricInterval": _iso_duration(self.metric_interval),
+            "exportTimeout": _iso_duration(self.export_timeout),
+            "histogramAggregation": self.histogram_aggregation,
+            "histogramAggregationSource": self.sources.get("histogramAggregation", "default"),
+            "captureA2aPayloads": _boolean_text(self.capture_a2a_payloads),
+            "redactSensitiveData": _boolean_text(self.redact_sensitive_data),
+            "endpointSource": self.sources.get("endpoint", "default"),
+            "protocolSource": self.sources.get("protocol", "default"),
+            "serviceNameSource": self.sources.get("serviceName", "default"),
+            "metricIntervalSource": self.sources.get("metricInterval", "default"),
+            "exportTimeoutSource": self.sources.get("exportTimeout", "default"),
+            "headersSource": self.sources.get("headers", "default"),
+        }
+        return MappingProxyType(summary)
 
 
 def _select(explicit: str | None, environment: str | None, fallback: str) -> str:
@@ -193,6 +348,14 @@ def _select(explicit: str | None, environment: str | None, fallback: str) -> str
     if environment is not None and environment.strip():
         return environment
     return fallback
+
+
+def _source(explicit: object, environment: str | None) -> str:
+    if explicit is not None:
+        return "builder"
+    if environment is None or environment.strip() == "":
+        return "default"
+    return "environment"
 
 
 def _is_integer(value: object) -> bool:
@@ -214,16 +377,42 @@ def _validate_seconds(value: object, name: str, *, allow_zero: bool, min_millise
     return seconds
 
 
-def _milliseconds(raw: str | None, fallback: int) -> int:
-    if raw is None or not raw.strip():
-        return fallback
+def _setting_seconds(value: object, message: str, *, allow_zero: bool, min_millisecond: bool) -> float:
     try:
-        value = int(raw)
+        return _validate_seconds(value, "value", allow_zero=allow_zero, min_millisecond=min_millisecond)
     except ValueError as error:
-        raise ValueError("Invalid OTEL duration environment variable") from error
-    if value < 0:
-        raise ValueError("Invalid OTEL duration environment variable")
+        raise ValueError(message) from error
+
+
+def _milliseconds(raw: str | None, fallback: int, message: str) -> int:
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        return fallback
+    if not isinstance(raw, str) or not _INTEGER.fullmatch(raw):
+        raise ValueError(message)
+    value = int(raw)
+    if value < -(2**63) or value > 2**63 - 1:
+        raise ValueError(message)
     return value
+
+
+def _decode_percent(value: str, *, plus_as_space: bool) -> str:
+    data = bytearray()
+    index = 0
+    length = len(value)
+    while index < length:
+        character = value[index]
+        if character == "%":
+            if index + 2 >= length or value[index + 1] not in _HEX or value[index + 2] not in _HEX:
+                raise ValueError("invalid percent escape")
+            data.append(int(value[index + 1 : index + 3], 16))
+            index += 3
+        elif character == "+" and plus_as_space:
+            data.append(0x20)
+            index += 1
+        else:
+            data.extend(character.encode("utf-8"))
+            index += 1
+    return data.decode("utf-8", errors="replace")
 
 
 def _parse_headers(raw: str | None) -> dict[str, str]:
@@ -231,14 +420,18 @@ def _parse_headers(raw: str | None) -> dict[str, str]:
         return {}
     headers: dict[str, str] = {}
     try:
+        if not isinstance(raw, str):
+            raise ValueError
         for pair in raw.split(","):
-            name, separator, value = pair.partition("=")
-            if not separator or not name:
+            separator = pair.find("=")
+            if separator <= 0:
                 raise ValueError
+            name = pair[:separator]
+            value = _decode_percent(pair[separator + 1 :], plus_as_space=True)
             if name in headers:
                 raise ValueError
-            headers[name] = unquote_plus(value, encoding="utf-8", errors="strict")
-    except (UnicodeDecodeError, ValueError) as error:
+            headers[name] = value
+    except (UnicodeError, ValueError) as error:
         raise ValueError("Invalid OTEL_EXPORTER_OTLP_HEADERS") from error
     return headers
 
@@ -262,8 +455,10 @@ def _normalize_headers(headers: Mapping[str, str]) -> dict[str, str]:
     return normalized
 
 
-def _read_file(path: Path, message: str) -> bytes:
+def _read_file(path: Path | None, message: str) -> bytes:
     try:
+        if path is None:
+            raise OSError
         data = path.read_bytes()
         if not data:
             raise OSError
@@ -279,3 +474,32 @@ def _read_certificate(path: Path, message: str) -> bytes:
     except (OSError, ssl.SSLError, ValueError) as error:
         raise ValueError(message) from error
     return data
+
+
+def _endpoint_origin(endpoint: str) -> str:
+    parsed = urlsplit(endpoint)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _boolean_text(value: bool) -> str:
+    return "true" if value else "false"
+
+
+def _iso_duration(seconds: float) -> str:
+    total_nanoseconds = int(round(seconds * 1_000_000_000))
+    if total_nanoseconds <= 0:
+        return "PT0S"
+    hours, remainder = divmod(total_nanoseconds, 3_600_000_000_000)
+    minutes, remainder = divmod(remainder, 60_000_000_000)
+    whole_seconds, nanoseconds = divmod(remainder, 1_000_000_000)
+    result = "PT"
+    if hours:
+        result += f"{hours}H"
+    if minutes:
+        result += f"{minutes}M"
+    if whole_seconds or nanoseconds or result == "PT":
+        result += str(whole_seconds)
+        if nanoseconds:
+            result += "." + f"{nanoseconds:09d}".rstrip("0")
+        result += "S"
+    return result
