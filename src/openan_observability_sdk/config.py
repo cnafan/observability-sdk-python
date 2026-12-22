@@ -200,6 +200,8 @@ class SdkConfig:
         ca_path_value = self.trusted_certificate
         if ca_path_value is None:
             ca_path_value = env.get("OTEL_EXPORTER_OTLP_CERTIFICATE")
+            if isinstance(ca_path_value, str) and not ca_path_value.strip():
+                ca_path_value = None
         try:
             ca_path = Path(ca_path_value) if ca_path_value is not None else None
         except TypeError as error:

@@ -120,6 +120,7 @@ class ConfigResolutionTest(unittest.TestCase):
             "OTEL_EXPORTER_OTLP_PROTOCOL": "  ",
             "OTEL_SERVICE_NAME": "  ",
             "OTEL_EXPORTER_OTLP_HEADERS": "   ",
+            "OTEL_EXPORTER_OTLP_CERTIFICATE": "   ",
             "OTEL_METRIC_EXPORT_INTERVAL": "  ",
             "OTEL_EXPORTER_OTLP_TIMEOUT": "  ",
         })
@@ -131,6 +132,26 @@ class ConfigResolutionTest(unittest.TestCase):
         self.assertEqual(10.0, resolved.export_timeout)
         for key in ("endpoint", "protocol", "serviceName", "metricInterval", "exportTimeout", "headers"):
             self.assertEqual("default", resolved.sources[key], key)
+
+    def test_blank_certificate_environment_is_unset_but_explicit_value_is_validated(self):
+        for value in ("", "   ", "\t\n"):
+            with self.subTest(value=value):
+                resolved = SdkConfig(endpoint="http://localhost:4317").resolve(
+                    {"OTEL_EXPORTER_OTLP_CERTIFICATE": value}
+                )
+                self.assertIsNone(resolved.trusted_certificate)
+                self.assertIsNone(resolved.trusted_certificate_data)
+        resolved = SdkConfig(endpoint="https://localhost:4317").resolve(
+            {"OTEL_EXPORTER_OTLP_CERTIFICATE": "  "}
+        )
+        self.assertIsNone(resolved.trusted_certificate)
+        for explicit in ("", "   "):
+            with self.subTest(explicit=explicit):
+                with self.assertRaises(ValueError) as caught:
+                    SdkConfig(
+                        endpoint="https://localhost:4317", trusted_certificate=explicit
+                    ).resolve({})
+                self.assertEqual("Invalid OTEL_EXPORTER_OTLP_CERTIFICATE", str(caught.exception))
 
     def test_endpoint_validation_and_origin(self):
         resolved = SdkConfig(endpoint="https://collector.example:4318/private-secret/").resolve({})
