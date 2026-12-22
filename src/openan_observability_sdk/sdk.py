@@ -289,7 +289,15 @@ class ObservabilitySdk:
             return MappingProxyType(dict(self._signal_failures))
 
     def flush(self, timeout: float = 10.0) -> bool:
-        """Wait for pending telemetry and report provider or exporter failures."""
+        """Wait up to ``timeout`` seconds for pending telemetry and report failures.
+
+        The trace, metric, and log providers are flushed concurrently on daemon
+        threads. Returns False when the deadline expires before all providers
+        finish, a provider flush fails, or an exporter has failed since the
+        previous flush. ``SdkConfig.export_timeout`` controls the exporter
+        deadline; batch processor timeout settings are not a reliable deadline
+        on every OpenTelemetry Python release.
+        """
 
         if (
             isinstance(timeout, bool)
@@ -301,17 +309,26 @@ class ObservabilitySdk:
         with self._flush_lock:
             previous_failures = self._reported_failures
             deadline = time.monotonic() + timeout
-            results = []
-            for provider in (self._tracer_provider, self._meter_provider, self._logger_provider):
+            providers = (self._tracer_provider, self._meter_provider, self._logger_provider)
+            results = [False] * len(providers)
+            threads: list[threading.Thread] = []
+            for index, provider in enumerate(providers):
                 remaining_ms = max(0.0, (deadline - time.monotonic()) * 1000.0)
-                try:
-                    results.append(bool(provider.force_flush(timeout_millis=remaining_ms)))
-                except Exception:
-                    results.append(False)
+                thread = threading.Thread(
+                    target=_force_flush,
+                    args=(provider, remaining_ms, results, index),
+                    name=f"openan-observability-flush-{index}",
+                    daemon=True,
+                )
+                thread.start()
+                threads.append(thread)
+            for thread in threads:
+                thread.join(max(0.0, deadline - time.monotonic()))
+            completed = not any(thread.is_alive() for thread in threads)
             with self._failure_lock:
                 current_failures = self._export_failures
                 self._reported_failures = current_failures
-            return all(results) and current_failures == previous_failures
+            return completed and all(results) and current_failures == previous_failures
 
     def force_flush(self, timeout: float = 10.0) -> bool:
         """Alias for :meth:`flush`."""
@@ -434,6 +451,13 @@ def _instance_id(environ: Mapping[str, str] | None = None) -> str:
     if existing is not None and existing.strip() and len(existing) <= 200:
         return existing
     return str(uuid.uuid4())
+
+
+def _force_flush(provider: Any, timeout_millis: float, results: list[bool], index: int) -> None:
+    try:
+        results[index] = bool(provider.force_flush(timeout_millis=timeout_millis))
+    except Exception:
+        results[index] = False
 
 
 def _to_millis(seconds: float) -> float:

@@ -292,9 +292,12 @@ class SdkRuntimeTest(unittest.TestCase):
 
             replacement = make_exporters()
             with patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement):
-                self.assertTrue(
-                    sdk.update_exporters(base_config(endpoint="http://localhost:4417"))
-                )
+                with patch.object(
+                    sdk, "flush", side_effect=AssertionError("update must not call flush")
+                ):
+                    self.assertTrue(
+                        sdk.update_exporters(base_config(endpoint="http://localhost:4417"))
+                    )
             self.assertEqual(counts, dict(sdk.export_failure_counts()))
             self.assertEqual(reported, sdk._reported_failures)
             self.assertEqual(1, exporters[0].shutdowns)
@@ -331,6 +334,43 @@ class SdkRuntimeTest(unittest.TestCase):
             self.assertTrue(sdk.flush(5))
             self.assertEqual(1, len(replacement[0].spans))
         finally:
+            sdk.close()
+
+    def test_flush_hard_timeout_returns_while_provider_is_blocked(self):
+        sdk, exporters = start_with_fakes()
+        release = threading.Event()
+        entered = threading.Event()
+        finished = threading.Event()
+
+        def blocked_force_flush(timeout_millis=30_000):
+            entered.set()
+            try:
+                release.wait(5)
+                return True
+            finally:
+                finished.set()
+
+        try:
+            with patch.object(
+                sdk._tracer_provider, "force_flush", side_effect=blocked_force_flush
+            ):
+                started = time.monotonic()
+                result = sdk.flush(0.05)
+                elapsed = time.monotonic() - started
+                self.assertFalse(result)
+                self.assertLess(elapsed, 1.0)
+                self.assertTrue(entered.wait(1))
+                release.set()
+                self.assertTrue(finished.wait(5))
+            record(sdk)
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(exporters[0].spans))
+            with patch.object(
+                sdk._logger_provider, "force_flush", side_effect=RuntimeError("synthetic")
+            ):
+                self.assertFalse(sdk.flush(1))
+        finally:
+            release.set()
             sdk.close()
 
     def test_update_exporters_old_shutdown_failure_does_not_roll_back(self):
