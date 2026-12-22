@@ -1,3 +1,20 @@
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# All Rights Reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#    Licensed under the Apache License, Version 2.0 (the License); you may
+#    not use this file except in compliance with the License. You may obtain
+#    a copy of the License at
+#
+#         http://www.apache.org/licenses/LICENSE-2.0
+#
+#    Unless required by applicable law or agreed to in writing, software
+#    distributed under the License is distributed on an AS IS BASIS, WITHOUT
+#    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+#    License for the specific language governing permissions and limitations
+#    under the License.
+
 from __future__ import annotations
 
 import logging
@@ -10,13 +27,13 @@ from opentelemetry._logs import Logger
 from opentelemetry._logs.severity import SeverityNumber
 from opentelemetry.context import Context, get_current
 from opentelemetry.metrics import Meter
-from opentelemetry.trace import Link, SpanKind as OtelSpanKind, Tracer, get_current_span, set_span_in_context
+from opentelemetry.trace import Link, Tracer, get_current_span, set_span_in_context
+from opentelemetry.trace import SpanKind as OtelSpanKind
 
 from openan_observability_sdk._attributes import clean, select_extension, validate_attributes
 from openan_observability_sdk.definitions import MetricDefinition, SignalCatalog, SignalDefinition
 from openan_observability_sdk.enums import LogSeverity, SignalKind
 from openan_observability_sdk.span import ObservationSpan
-
 
 _DIAGNOSTICS = logging.getLogger("openan_observability_sdk")
 _SEVERITY_NUMBERS = {
