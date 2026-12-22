@@ -331,6 +331,8 @@ class ObservabilitySdk:
             if self._closed or self._reconfiguring:
                 return False
             self._reconfiguring = True
+        replacement_config: ResolvedSdkConfig | None = None
+        installed = False
         try:
             try:
                 replacement_config = config.resolve()
@@ -347,8 +349,8 @@ class ObservabilitySdk:
             if not self.flush():
                 _shutdown_exporters(replacement)
                 return False
-            installed = False
             retired: list[bool] = []
+            previous_config = self._config
             with self._state_lock:
                 if not self._closed:
                     retired.append(self._span_exporter.replace(replacement[0]))
@@ -359,8 +361,11 @@ class ObservabilitySdk:
             if not installed:
                 _shutdown_exporters(replacement)
                 return False
+            _discard_temporary_certificate(previous_config)
             return all(retired)
         finally:
+            if replacement_config is not None and not installed:
+                _discard_temporary_certificate(replacement_config)
             with self._state_lock:
                 self._reconfiguring = False
 
@@ -380,6 +385,8 @@ class ObservabilitySdk:
                     provider.shutdown()
                 except Exception:
                     _LOG.warning("Observation provider shutdown failed")
+            _discard_temporary_certificate(self._config)
+            _discard_temporary_certificate(self._provider_config)
 
     def __enter__(self) -> ObservabilitySdk:
         return self
@@ -512,8 +519,9 @@ def _build_exporters(config: ResolvedSdkConfig) -> tuple[SpanExporter, MetricExp
             from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
             from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
+            certificate_path = config.temporary_certificate or config.trusted_certificate
             common = {
-                "certificate_file": str(config.trusted_certificate) if config.trusted_certificate else None,
+                "certificate_file": str(certificate_path) if certificate_path else None,
                 "client_key_file": str(config.client_private_key) if config.client_private_key else None,
                 "client_certificate_file": str(config.client_certificate) if config.client_certificate else None,
                 "headers": dict(config.headers),
@@ -537,6 +545,16 @@ def _shutdown_exporters(exporters: Sequence[Any]) -> None:
             exporter.shutdown()
         except Exception:
             _LOG.warning("OTLP exporter shutdown failed")
+
+
+def _discard_temporary_certificate(config: ResolvedSdkConfig) -> None:
+    path = config.temporary_certificate
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        _LOG.warning("Temporary OTLP certificate cleanup failed")
 
 
 class _SwitchingSpanExporter(SpanExporter):

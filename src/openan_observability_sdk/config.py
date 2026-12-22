@@ -21,6 +21,7 @@ import math
 import os
 import re
 import ssl
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -208,7 +209,12 @@ class SdkConfig:
             raise ValueError("Invalid OTEL_EXPORTER_OTLP_CERTIFICATE") from error
         if ca_path is not None and parsed_endpoint.scheme.lower() != "https":
             raise ValueError("OTEL_EXPORTER_OTLP_CERTIFICATE requires an https endpoint")
-        ca_data = _read_certificate(ca_path, "Invalid OTEL_EXPORTER_OTLP_CERTIFICATE") if ca_path else None
+        ca_data: bytes | None = None
+        ca_needs_pem_file = False
+        if ca_path is not None:
+            ca_data, ca_needs_pem_file = _read_trusted_certificate(
+                ca_path, "Invalid OTEL_EXPORTER_OTLP_CERTIFICATE"
+            )
 
         try:
             certificate_path = Path(self.client_certificate) if self.client_certificate is not None else None
@@ -231,6 +237,12 @@ class SdkConfig:
             certificate_data = None
             private_key_data = None
 
+        temporary_certificate = None
+        if ca_needs_pem_file and ca_data is not None:
+            temporary_certificate = _write_temporary_certificate(
+                ca_data, "Invalid OTEL_EXPORTER_OTLP_CERTIFICATE"
+            )
+
         sources = {
             "endpoint": _source(self.endpoint, env.get("OTEL_EXPORTER_OTLP_ENDPOINT")),
             "protocol": _source(self.protocol, env.get("OTEL_EXPORTER_OTLP_PROTOCOL")),
@@ -252,6 +264,7 @@ class SdkConfig:
             headers=MappingProxyType(normalized_headers),
             trusted_certificate=ca_path,
             trusted_certificate_data=ca_data,
+            temporary_certificate=temporary_certificate,
             client_certificate=certificate_path,
             client_certificate_data=certificate_data,
             client_private_key=private_key_path,
@@ -292,6 +305,7 @@ class ResolvedSdkConfig:
     capture_a2a_payloads: bool = True
     redact_sensitive_data: bool = False
     sources: Mapping[str, str] = field(default_factory=dict)
+    temporary_certificate: Path | None = None
 
     @property
     def endpoint_source(self) -> str:
@@ -476,6 +490,40 @@ def _read_certificate(path: Path, message: str) -> bytes:
     except (OSError, ssl.SSLError, ValueError) as error:
         raise ValueError(message) from error
     return data
+
+
+def _read_trusted_certificate(path: Path, message: str) -> tuple[bytes, bool]:
+    """Return PEM bytes and whether a temporary PEM file is needed for HTTP."""
+
+    data = _read_file(path, message)
+    if b"-----BEGIN CERTIFICATE-----" in data:
+        try:
+            ssl.create_default_context(cafile=str(path))
+        except (OSError, ssl.SSLError, ValueError) as error:
+            raise ValueError(message) from error
+        return data, False
+    try:
+        pem = ssl.DER_cert_to_PEM_cert(data).encode("ascii")
+        ssl.create_default_context(cadata=pem.decode("ascii"))
+    except (OSError, ssl.SSLError, ValueError) as error:
+        raise ValueError(message) from error
+    return pem, True
+
+
+def _write_temporary_certificate(data: bytes, message: str) -> Path:
+    path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".pem", delete=False) as handle:
+            path = Path(handle.name)
+            handle.write(data)
+    except OSError as error:
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise ValueError(message) from error
+    return path
 
 
 def _endpoint_origin(endpoint: str) -> str:
