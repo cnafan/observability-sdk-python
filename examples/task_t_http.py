@@ -66,5 +66,6 @@ with ObservabilitySdk.start(config) as sdk:
 
     thread.join(timeout=5)
     server.server_close()
+    # flush() uses a hard deadline; True means the provider flushes completed, not that the backend stored data.
     if not sdk.flush(timeout=10):
         raise RuntimeError("OTLP flush failed or timed out")

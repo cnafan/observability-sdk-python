@@ -48,6 +48,7 @@ with ObservabilitySdk.start() as sdk:
             {**workflow, "workflow.status": "completed"},
             span=workflow_span,
         )
+        workflow_span.attributes({"workflow.status": "completed"})
         workflow_span.ok()
 
     agent = {
@@ -61,7 +62,7 @@ with ObservabilitySdk.start() as sdk:
     substep = {
         "gen_ai.agent.name": "diagnosis-agent",
         "substep.name": "retrieve-alarms",
-        "substep.status": "completed",
+        "substep.status": "active",
         "substep.automated": True,
     }
     with observe.trace("substep.retrieve-alarms", SignalKind.INTERNAL, substep) as substep_span:
@@ -101,6 +102,8 @@ with ObservabilitySdk.start() as sdk:
             },
             span=substep_span,
         )
+        substep["substep.status"] = "success"
+        substep_span.attributes({"substep.status": "success"})
         observe.log("substep", LogSeverity.INFO, "substep completed", substep, span=substep_span)
         substep_span.ok()
 
