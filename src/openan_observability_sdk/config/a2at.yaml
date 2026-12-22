@@ -11,8 +11,8 @@ attributes:
   extensions: {otel_name: gen_ai.agent.a2a.extensions, type: string, source: a2a, signals: S, value_range: '自由字符串，扩展标识列表', description: '请求携带的 A2A 扩展标识'}
   parts.number: {otel_name: gen_ai.agent.a2a.parts.number, type: integer, source: a2a, signals: S, value_range: '非负整数', description: '消息分片数量，非负整数'}
   config_id: {otel_name: gen_ai.agent.a2a.config_id, type: string, source: a2a, signals: S, value_range: '自由字符串', description: '推送通知配置 ID'}
-  request: {otel_name: gen_ai.agent.a2a.request, type: string, source: a2a, signals: S, value_range: '自由字符串，记录前脱敏', description: '请求内容，记录前脱敏'}
-  response: {otel_name: gen_ai.agent.a2a.response, type: string, source: a2a, signals: S, value_range: '自由字符串，记录前脱敏', description: '响应内容，记录前脱敏'}
+  request: {otel_name: gen_ai.agent.a2a.request, type: string, source: a2a, signals: S, value_range: '自由字符串', description: '请求内容'}
+  response: {otel_name: gen_ai.agent.a2a.response, type: string, source: a2a, signals: S, value_range: '自由字符串', description: '响应内容'}
   streaming-event: {otel_name: gen_ai.agent.a2a.streaming-event, type: string, source: a2a, signals: S, value_range: '自由字符串（如 status update）', description: '流式事件类型'}
   error.type: {otel_name: error.type, type: string, source: gen_ai, signals: SM, value_range: '低基数错误码（如 timeout）', description: '错误类型，低基数错误码，OTel 标准属性'}
   gen_ai.system: {otel_name: gen_ai.system, type: string, source: gen_ai, signals: M, value_range: '仅允许 a2a（运行时强校验）', description: 'GenAI 系统标识，OTel 标准属性，本 SDK 仅允许取值 a2a'}
@@ -32,7 +32,7 @@ attributes:
   extension.name: {otel_name: gen_ai.agent.a2at.extension.name, type: string, source: openan, values: [task-t, negotiation-t, notification-t, authorization-t], value_range: 'task-t / negotiation-t / notification-t / authorization-t（枚举强约束）', description: 'A2A-T 扩展名称，枚举强约束，作为分支字段选择扩展属性白名单'}
   task.type: {otel_name: gen_ai.agent.a2at.task.type, type: string, source: openan, value_range: '低基数任务类型（如 diagnosis），Task-T 下非空', description: '任务类型，低基数（如 diagnosis）'}
   task.object: {otel_name: gen_ai.agent.a2at.task.object, type: string, source: openan, value_range: '自由字符串', description: '任务对象或目标'}
-  task.status: {otel_name: gen_ai.agent.a2at.task.status, type: string, source: openan, value_range: '约定 completed/failed/cancelled', description: '任务终态，用于统计任务成功率'}
+  task.status: {otel_name: gen_ai.agent.a2at.task.status, type: string, source: openan, value_range: '约定 completed/failed/cancelled', description: '任务终态，用于统计任务成功率；Metric 维度与 Task-T Span / Log 取值相同，Span / Log 上由应用在结束时写入'}
   negotiation.id: {otel_name: gen_ai.agent.a2at.negotiation.id, type: string, source: openan, value_range: '自由字符串', description: '协商流程标识'}
   negotiation.round: {otel_name: gen_ai.agent.a2at.negotiation.round, type: integer, source: openan, value_range: '正整数', description: '当前协商轮次，正整数'}
   negotiation.total_rounds: {otel_name: gen_ai.agent.a2at.negotiation.total_rounds, type: integer, source: openan, value_range: '正整数', description: '协商实际总轮次，正整数'}
@@ -40,11 +40,11 @@ attributes:
   negotiation.result: {otel_name: gen_ai.agent.a2at.negotiation.result, type: string, source: openan, value_range: '约定 accepted/rejected 等', description: '协商结果（约定 accepted/rejected 等）'}
   negotiation.performative: {otel_name: gen_ai.agent.a2at.negotiation.performative, type: string, source: openan, value_range: '如 propose/accept/reject', description: '协商言语行为（如 propose/accept/reject）'}
   notification.topic: {otel_name: gen_ai.agent.a2at.notification.topic, type: string, source: openan, value_range: '低基数通知主题', description: '通知主题，低基数'}
-  notification.result: {otel_name: gen_ai.agent.a2at.notification.result, type: string, source: openan, value_range: '约定 sent/failed', description: '通知送达结果，用于统计通知成功率'}
-  push.notification.url: {otel_name: gen_ai.agent.a2at.push.notification.url, type: string, source: openan, value_range: 'URL 字符串，记录前脱敏', description: '推送通知回调地址，记录前脱敏'}
+  notification.result: {otel_name: gen_ai.agent.a2at.notification.result, type: string, source: openan, value_range: '约定 sent/failed', description: '通知送达结果，用于统计通知成功率；Metric 维度与 Notification-T Span / Log 取值相同，Span / Log 上由应用在结束时写入'}
+  push.notification.url: {otel_name: gen_ai.agent.a2at.push.notification.url, type: string, source: openan, value_range: 'URL 字符串', description: '推送通知回调地址'}
   authorization.stage: {otel_name: gen_ai.agent.a2at.authorization.stage, type: string, source: openan, value_range: '如 preauthorize/execute/manual-review', description: '授权阶段（如 preauthorize/execute/manual-review）'}
   authorization.policy.operation.type: {otel_name: gen_ai.agent.a2at.authorization.policy.operation.type, type: string, source: openan, value_range: '新增/修改/删除', description: '授权策略操作类型，低基数'}
-  authorization.result: {otel_name: gen_ai.agent.a2at.authorization.result, type: string, source: openan, value_range: '约定 allowed/denied，执行失败记 error', description: '授权决策结果，用于统计授权通过率'}
+  authorization.result: {otel_name: gen_ai.agent.a2at.authorization.result, type: string, source: openan, value_range: '约定 allowed/denied，执行失败记 error', description: '授权决策结果，用于统计授权通过率；Metric 维度与 Authorization-T Span / Log 取值相同，Span / Log 上由应用在结束时写入'}
 
 metrics:
   gen_ai.client.operation.duration:
@@ -75,7 +75,7 @@ metrics:
     description: 'Task-T 任务执行耗时分布'
     type: histogram
     value_type: number
-    unit: ms
+    unit: s
     extension: task-t
     attributes:
       allowed: [task.type, task.object, task.status]
@@ -124,39 +124,28 @@ metrics:
     attributes:
       allowed: [notification.topic, notification.result]
       required: []
-  authorization.preauthorize.count:
-    otel_name: gen_ai.agent.a2at.authorization.preauthorize.count
+  authorization.count:
+    otel_name: gen_ai.agent.a2at.authorization.count
     source: openan
-    description: 'Authorization-T 预授权次数累计'
+    description: 'Authorization-T 授权次数累计'
     type: counter
     value_type: integer
     unit: ''
     extension: authorization-t
     attributes:
-      allowed: [authorization.policy.operation.type, authorization.result]
-      required: []
-  authorization.preauthorize.duration:
-    otel_name: gen_ai.agent.a2at.authorization.preauthorize.duration
+      allowed: [authorization.stage, authorization.policy.operation.type, authorization.result]
+      required: [authorization.stage]
+  authorization.duration:
+    otel_name: gen_ai.agent.a2at.authorization.duration
     source: openan
-    description: 'Authorization-T 预授权耗时分布'
+    description: 'Authorization-T 授权耗时分布'
     type: histogram
     value_type: number
-    unit: ms
+    unit: s
     extension: authorization-t
     attributes:
-      allowed: [authorization.policy.operation.type, authorization.result]
-      required: []
-  authorization.execute.count:
-    otel_name: gen_ai.agent.a2at.authorization.execute.count
-    source: openan
-    description: 'Authorization-T 授权执行次数累计'
-    type: counter
-    value_type: integer
-    unit: ''
-    extension: authorization-t
-    attributes:
-      allowed: [authorization.policy.operation.type, authorization.result]
-      required: []
+      allowed: [authorization.stage, authorization.policy.operation.type, authorization.result]
+      required: [authorization.stage]
 
 traces:
   a2a:
@@ -189,14 +178,14 @@ traces:
     trace_descriptions:
       SendMessage: 'Agent 间同步消息调用，客户端/服务端各记录一侧；携带 extension.name 时并入对应扩展属性'
       SendStreamingMessage: 'Agent 间流式调用整体区间（父 Span，两侧均产生 -event / -end 子 Span）；携带 extension.name 时并入对应扩展属性'
-      SendStreamingMessage-event: '流式响应中的单个事件，独立根 Span，以 Span Link 关联发起方'
-      SendStreamingMessage-end: '流式调用结束或异常终止，独立根 Span，以 Span Link 关联发起方'
+      SendStreamingMessage-event: '流式响应中的单个事件；有有效调用上下文时作为调用 Span 的子 Span'
+      SendStreamingMessage-end: '流式调用结束或异常终止；有有效调用上下文时作为调用 Span 的子 Span'
       GetTask: 'A2A 任务查询'
       CancelTask: 'A2A 任务取消'
       ListTasks: 'A2A 任务列举'
       SubscribeToTask: 'A2A 任务订阅（父 Span，两侧均产生 -event / -end 子 Span）'
-      SubscribeToTask-event: '订阅推送的单个事件，独立根 Span，以 Span Link 关联发起方'
-      SubscribeToTask-end: '订阅结束或异常终止，独立根 Span，以 Span Link 关联发起方'
+      SubscribeToTask-event: '订阅推送的单个事件；有有效调用上下文时作为订阅 Span 的子 Span'
+      SubscribeToTask-end: '订阅结束或异常终止；有有效调用上下文时作为订阅 Span 的子 Span'
       CreateTaskPushNotificationConfig: '创建任务推送通知配置'
       GetTaskPushNotificationConfig: '查询任务推送通知配置'
       ListTaskPushNotificationConfigs: '列举任务推送通知配置'
@@ -209,7 +198,7 @@ traces:
       allowed: [operation.name, task_id, context_id, message_id, role, extensions, parts.number, config_id, request, response, error.type, gen_ai.provider.name, gen_ai.operation.name, gen_ai.agent.name, gen_ai.agent.id, gen_ai.agent.version, push_notification.event_kind, transport, protocol.version, gen_ai.response.model, usage.input_tokens, usage.output_tokens]
       required: []
     stream_event_attributes:
-      allowed: [operation.name, task_id, context_id, message_id, role, extensions, parts.number, config_id, request, response, error.type, streaming-event, gen_ai.provider.name, gen_ai.operation.name, gen_ai.agent.name, gen_ai.agent.id, gen_ai.agent.version, task.status.state, artifact.name, artifact.append, artifact.last_chunk, gen_ai.response.model, usage.input_tokens, usage.output_tokens]
+      allowed: [operation.name, task_id, context_id, message_id, role, extensions, parts.number, config_id, request, response, error.type, streaming-event, gen_ai.provider.name, gen_ai.operation.name, gen_ai.agent.name, gen_ai.agent.id, gen_ai.agent.version, task.status.state, artifact.name, artifact.append, artifact.last_chunk, transport, protocol.version, gen_ai.response.model, usage.input_tokens, usage.output_tokens]
       required: []
 
 logs:
@@ -223,10 +212,10 @@ extensions:
     source: openan
     description: 'Task-T 任务扩展：在消息中传递任务类型与对象'
     span_attributes:
-      allowed: [extension.name, task.type, task.object]
+      allowed: [extension.name, task.type, task.object, task.status]
       required: [extension.name, task.type]
     log_attributes:
-      allowed: [extension.name, task.type, task.object]
+      allowed: [extension.name, task.type, task.object, task.status]
       required: [extension.name, task.type]
   negotiation-t:
     source: openan
@@ -241,17 +230,17 @@ extensions:
     source: openan
     description: 'Notification-T 通知扩展：订阅式通知投递'
     span_attributes:
-      allowed: [extension.name, notification.topic, push.notification.url]
+      allowed: [extension.name, notification.topic, push.notification.url, notification.result]
       required: [extension.name]
     log_attributes:
-      allowed: [extension.name, notification.topic, push.notification.url]
+      allowed: [extension.name, notification.topic, push.notification.url, notification.result]
       required: [extension.name]
   authorization-t:
     source: openan
     description: 'Authorization-T 授权扩展：预授权与授权执行'
     span_attributes:
-      allowed: [extension.name, authorization.stage, authorization.policy.operation.type]
+      allowed: [extension.name, authorization.stage, authorization.policy.operation.type, authorization.result]
       required: [extension.name]
     log_attributes:
-      allowed: [extension.name, authorization.stage, authorization.policy.operation.type]
+      allowed: [extension.name, authorization.stage, authorization.policy.operation.type, authorization.result]
       required: [extension.name]

@@ -8,10 +8,12 @@ attributes:
   workflow.type: {otel_name: gen_ai.agent.a2at.workflow.type, type: string, source: openan, value_range: '低基数类型枚举（如 fault-diagnosis）', description: '工作流类型，低基数类型枚举（如 fault-diagnosis）'}
   workflow.status: {otel_name: gen_ai.agent.a2at.workflow.status, type: string, source: openan, value_range: '运行态（running/completed/failed/cancelled 等）', description: '工作流执行状态，运行态（running/completed/failed 等）'}
   workflow.session_id: {otel_name: gen_ai.agent.a2at.workflow.session_id, type: string, source: openan, value_range: '自由字符串', description: '工作流所属会话标识'}
+  workflow.automated: {otel_name: gen_ai.agent.a2at.workflow.automated, type: boolean, source: openan, value_range: 'true / false', description: '本次执行是否全程无人工介入，由应用在终态时打标'}
   workflow.step.name: {otel_name: gen_ai.agent.a2at.workflow.step.name, type: string, source: openan, value_range: '自由字符串，步骤名（高基数）', description: '工作流步骤名称'}
   workflow.step.id: {otel_name: gen_ai.agent.a2at.workflow.step.id, type: string, source: openan, value_range: '自由字符串，步骤标识', description: '步骤标识'}
-  workflow.step.status: {otel_name: gen_ai.agent.a2at.workflow.step.status, type: string, source: openan, value_range: 'Metric 维度约定 success/failed；Trace/Log 运行态（active/running/completed）', description: '步骤执行状态；Metric 维度约定取终态 success/failed，Trace/Log 为运行态（active/running/completed）'}
+  workflow.step.status: {otel_name: gen_ai.agent.a2at.workflow.step.status, type: string, source: openan, value_range: 'Metric 维度约定 success/failed；Trace/Log 进行中为运行态（active/running），结束时更新为终态 success/failed', description: '步骤执行状态；Metric 维度取终态 success/failed，Trace/Log 进行中为运行态，结束时由应用更新为同一终态，用于在 Trace / Log 中判定步骤成败'}
   workflow.step.owner_agent: {otel_name: gen_ai.agent.a2at.workflow.step.owner_agent, type: string, source: openan, value_range: 'Agent 名称', description: '负责执行该步骤的 Agent 名称'}
+  workflow.step.automated: {otel_name: gen_ai.agent.a2at.workflow.step.automated, type: boolean, signals: SL, source: openan, value_range: 'true / false', description: '本步骤是否无需人工介入即完成；false 表示该步骤需要或触发了人工介入（如转人工上站），仅用于解释所属 Workflow 的 workflow.automated=false，不参与自动化率计算'}
   gen_ai.agent.name: {otel_name: gen_ai.agent.name, type: string, source: gen_ai, value_range: '自由字符串，Agent 名（低基数）', description: 'Agent 名称，OTel GenAI 标准属性，建议低基数'}
   business.domain: {otel_name: gen_ai.agent.a2at.business.domain, type: string, source: openan, value_range: '低基数（如 transport）', description: '业务域，低基数（如 transport）'}
   business.customer: {otel_name: gen_ai.agent.a2at.business.customer, type: string, source: openan, value_range: '自由字符串', description: '客户标识'}
@@ -22,9 +24,9 @@ metrics:
     description: '单次工作流从启动到终态的端到端耗时分布'
     type: histogram
     value_type: number
-    unit: ms
+    unit: s
     attributes:
-      allowed: [workflow.type, workflow.status]
+      allowed: [workflow.type, workflow.status, workflow.automated]
       required: [workflow.type, workflow.status]
   workflow.count:
     otel_name: gen_ai.agent.a2at.workflow.count
@@ -34,7 +36,7 @@ metrics:
     value_type: integer
     unit: ''
     attributes:
-      allowed: [workflow.type, workflow.status]
+      allowed: [workflow.type, workflow.status, workflow.automated]
       required: [workflow.type, workflow.status]
   step.duration:
     otel_name: gen_ai.agent.a2at.step.duration
@@ -42,7 +44,7 @@ metrics:
     description: '工作流步骤执行耗时分布（维度：步骤终态 × Agent）'
     type: histogram
     value_type: number
-    unit: ms
+    unit: s
     attributes:
       allowed: [workflow.step.status, gen_ai.agent.name]
       required: [workflow.step.status, gen_ai.agent.name]
@@ -63,14 +65,14 @@ traces:
     source: openan
     description: '一次工作流执行的根 Span，覆盖从启动到终态的完整区间'
     attributes:
-      allowed: [workflow.id, workflow.name, workflow.type, workflow.status, workflow.session_id]
+      allowed: [workflow.id, workflow.name, workflow.type, workflow.status, workflow.session_id, workflow.automated]
       required: [workflow.id, workflow.type, workflow.status]
   step:
     name_prefix: step.
     source: openan
-    description: '工作流步骤 Span，名称为前缀 gen_ai.agent.a2at.step. 加步骤名'
+    description: '工作流步骤 Span，名称为 step. 加步骤名'
     attributes:
-      allowed: [workflow.step.name, workflow.step.id, workflow.step.status, workflow.step.owner_agent]
+      allowed: [workflow.step.name, workflow.step.id, workflow.step.status, workflow.step.owner_agent, workflow.step.automated]
       required: [workflow.step.name, workflow.step.id, workflow.step.status]
 
 logs:
@@ -79,14 +81,14 @@ logs:
     source: openan
     description: '工作流事件日志（启动、状态变更、完成）'
     attributes:
-      allowed: [workflow.id, workflow.name, workflow.type, workflow.status, workflow.session_id, business.domain, business.customer]
+      allowed: [workflow.id, workflow.name, workflow.type, workflow.status, workflow.session_id, workflow.automated, business.domain, business.customer]
       required: [workflow.id, workflow.type, workflow.status]
   step:
     name: step
     source: openan
     description: '工作流步骤事件日志'
     attributes:
-      allowed: [workflow.step.name, workflow.step.id, workflow.step.status, workflow.step.owner_agent]
+      allowed: [workflow.step.name, workflow.step.id, workflow.step.status, workflow.step.owner_agent, workflow.step.automated]
       required: [workflow.step.name, workflow.step.id, workflow.step.status]
 
 extensions: {}
