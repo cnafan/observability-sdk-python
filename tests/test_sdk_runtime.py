@@ -24,7 +24,7 @@ import unittest
 from unittest.mock import patch
 
 from opentelemetry._logs import SeverityNumber
-from opentelemetry.trace import SpanKind, set_span_in_context
+from opentelemetry.trace import SpanKind, get_current_span, set_span_in_context
 from runtime_support import FakeLogExporter, FakeMetricExporter, FakeSpanExporter
 
 from openan_observability_sdk import (
@@ -204,6 +204,75 @@ class SdkRuntimeTest(unittest.TestCase):
             self.assertEqual(counts, sdk.export_failure_counts())
         finally:
             sdk.close()
+
+    def test_set_enabled_gates_observe_signals_and_close_keeps_enabled(self):
+        sdk, exporters = start_with_fakes()
+        observe = sdk.observe()
+        try:
+            def record_observe():
+                with observe.trace(
+                    "SendMessage",
+                    SignalKind.CLIENT,
+                    {"extension.name": "task-t", "task.type": "diagnosis"},
+                ) as span:
+                    with span.make_current():
+                        current_valid = get_current_span().get_span_context().is_valid
+                    observe.metric("task.count", 1, {"task.type": "diagnosis"})
+                    observe.log(
+                        "agent.lcm",
+                        LogSeverity.INFO,
+                        "agent online",
+                        {
+                            "gen_ai.agent.name": "diagnosis-agent",
+                            "agent.role": "diagnosis",
+                            "agent.skills": ["retrieve", "reason"],
+                            "agent.state": "online",
+                        },
+                    )
+                    observe.log_record(
+                        LogSeverity.INFO, "general log", {"logger.name": "a2a-t-server"}
+                    )
+                    span.ok()
+                    return span.valid, current_valid
+
+            self.assertTrue(sdk.enabled)
+            self.assertTrue(sdk.is_enabled())
+            self.assertTrue(sdk.runtime_status()["enabled"])
+
+            sdk.set_enabled(False)
+            self.assertFalse(sdk.enabled)
+            self.assertFalse(sdk.is_enabled())
+            self.assertFalse(sdk.runtime_status()["enabled"])
+            self.assertEqual((False, False), record_observe())
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual([], exporters[0].spans)
+            self.assertEqual([], exporters[2].logs)
+            self.assertEqual(
+                [],
+                [metric for batch in exporters[1].batches for metric in metric_points(batch)],
+            )
+
+            sdk.set_enabled(True)
+            self.assertTrue(sdk.enabled)
+            self.assertTrue(sdk.is_enabled())
+            self.assertTrue(sdk.runtime_status()["enabled"])
+            self.assertEqual((True, True), record_observe())
+            self.assertTrue(sdk.flush(5))
+            self.assertEqual(1, len(exporters[0].spans))
+            self.assertEqual(2, len(exporters[2].logs))
+            metric_names = [
+                metric.name for batch in exporters[1].batches for metric in metric_points(batch)
+            ]
+            self.assertIn("gen_ai.agent.a2at.task.count", metric_names)
+            self.assertEqual(
+                {"trace": 0, "metric": 0, "log": 0}, dict(sdk.export_failure_counts())
+            )
+        finally:
+            sdk.close()
+        self.assertTrue(sdk.enabled)
+        self.assertTrue(sdk.is_enabled())
+        self.assertTrue(sdk.runtime_status()["enabled"])
+        self.assertTrue(sdk.runtime_status()["closed"])
 
     def test_update_exporters_rejections(self):
         sdk, exporters = start_with_fakes()
