@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import unittest
 from unittest import mock
@@ -98,6 +99,9 @@ class OptionsTest(AdapterTestCase):
         def raising(operation, request, side):
             raise RuntimeError("provider failed")
 
+        def cancelled(operation, request, side):
+            raise asyncio.CancelledError()
+
         invalid_providers = [
             ("unknown extension", lambda operation, request, side: {"extension.name": "unknown"}),
             (
@@ -107,6 +111,7 @@ class OptionsTest(AdapterTestCase):
             ("unknown attribute", lambda operation, request, side: {"unknown.attribute": "x"}),
             ("not a mapping", lambda operation, request, side: ["task.type"]),
             ("raising", raising),
+            ("cancelled", cancelled),
         ]
         for label, provider in invalid_providers:
             with self.subTest(label=label):
@@ -159,6 +164,34 @@ class OptionsTest(AdapterTestCase):
         self.assertEqual(1, len(self.telemetry.spans()))
         self.assertEqual(StatusCode.OK, span.status.status_code)
         self.assertEqual(1, len(self.telemetry.metric_points("gen_ai.client.operation.duration")))
+
+    async def test_response_observer_cancelled_error_is_ignored(self) -> None:
+        def observer(operation, request, response, span):
+            raise asyncio.CancelledError()
+
+        manager = self.manager(A2AEnrichmentOptions(response_observer=observer))
+        with self.assertLogs(PLUGIN_LOGGER, level="WARNING"):
+            result, wrapper = await run_unary(
+                manager, "send_message", self.send_request(), result=SendMessageResponse()
+            )
+        self.assertIsInstance(result, SendMessageResponse)
+        self.assertEqual(["SendMessage"], [span.name for span in self.telemetry.spans()])
+        self.assertEqual(StatusCode.OK, self.telemetry.spans()[0].status.status_code)
+
+    async def test_stream_response_observer_exception_does_not_affect_the_stream(self) -> None:
+        def observer(operation, request, response, span):
+            raise RuntimeError("observer failed")
+
+        manager = self.manager(A2AEnrichmentOptions(response_observer=observer))
+        events = [stream_status_event(), stream_artifact_event()]
+        with self.assertLogs(PLUGIN_LOGGER, level="WARNING"):
+            emitted, _ = await run_stream(manager, "send_message_streaming", self.send_request(), events)
+        self.assertEqual(events, emitted)
+        names = [span.name for span in self.telemetry.spans()]
+        self.assertEqual(1, names.count("SendStreamingMessage"))
+        self.assertEqual(2, names.count("SendStreamingMessage-event"))
+        self.assertEqual(1, names.count("SendStreamingMessage-end"))
+        self.assertEqual(1, len(self.telemetry.metric_points("gen_ai.agent.a2a.streaming.duration")))
 
     async def test_response_observer_stream_calls_and_borrowed_handle_never_ends_official_span(self) -> None:
         calls: list[tuple] = []

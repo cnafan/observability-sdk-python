@@ -142,7 +142,7 @@ class OpenanEnrichmentPlugin(CompletePlugin):
         base: dict[str, Any] = {"operation.name": operation}
         try:
             base.update(request_attributes(operation, request.payload))
-        except Exception as error:
+        except BaseException as error:  # noqa: BLE001 - enrichment must not break the protocol call
             logger.warning(
                 "A2A protocol attributes could not be read operation=%s side=%s error=%s",
                 operation,
@@ -155,7 +155,7 @@ class OpenanEnrichmentPlugin(CompletePlugin):
         if provider is not None:
             try:
                 extra = provider(operation, request.payload, side)
-            except Exception as error:
+            except BaseException as error:  # noqa: BLE001 - optional callbacks must not break the call
                 logger.warning(
                     "A2A attribute_provider failed operation=%s side=%s error=%s; using protocol attributes",
                     operation,
@@ -174,7 +174,7 @@ class OpenanEnrichmentPlugin(CompletePlugin):
             if extra is not None:
                 try:
                     merged.update(extra)
-                except Exception as error:
+                except BaseException as error:  # noqa: BLE001 - optional callbacks must not break the call
                     logger.warning(
                         "A2A attribute_provider result could not be read operation=%s side=%s error=%s; "
                         "using protocol attributes",
@@ -244,7 +244,7 @@ class OpenanEnrichmentPlugin(CompletePlugin):
     ) -> None:
         try:
             attributes = event_attributes(state.operation, response.payload)
-        except Exception as error:
+        except BaseException as error:  # noqa: BLE001 - enrichment must not break the protocol call
             logger.warning(
                 "A2A event attributes could not be read operation=%s error=%s",
                 state.operation,
@@ -317,7 +317,7 @@ class OpenanEnrichmentPlugin(CompletePlugin):
             return
         try:
             observer(operation, request, response, span)
-        except Exception as error:
+        except BaseException as error:  # noqa: BLE001 - optional callbacks must not break the call
             logger.warning(
                 "A2A response_observer failed operation=%s error=%s; ignoring",
                 operation,
@@ -374,7 +374,7 @@ def _official_span(operation: str, side: str) -> Any | None:
         attributes = getattr(current, "attributes", None) or {}
         if attributes.get(_OFFICIAL_METHOD_ATTRIBUTE) != operation:
             return None
-    except Exception:
+    except BaseException:  # noqa: BLE001 - never fail the call because of span inspection
         return None
     return current
 
