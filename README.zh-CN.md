@@ -21,7 +21,7 @@
 
 信号定义随包发布在 [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/) 中。当前 A2A-T、Agent、Workflow 定义版本均为 `1.0.0`，与 Java 核心 SDK v1.0.0 对齐。本包移植 Java 核心行为及对应的公开能力，不包含 Java 专用适配模块（`observability-sdk-a2a-java`、`observability-sdk-log4j2`）。所有时长指标的单位均为**秒**（YAML 中为 `s`）。Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`（不设置 Scope 版本）。
 
-全部文档见[文档索引](doc/zh/README.md)：[API 参考](doc/zh/API参考.md)、[配置指南](doc/zh/配置指南.md)、[信号目录](doc/zh/信号目录.md)、[OTel 映射说明](doc/zh/OTel映射说明.md)、[运维排障](doc/zh/运维排障.md)、[长周期任务与 Webhook](doc/zh/长周期任务与Webhook.md)和[开发指南](doc/zh/开发指南.md)。
+全部文档见[文档索引](doc/zh/README.md)：[API 参考](doc/zh/API参考.md)、[配置指南](doc/zh/配置指南.md)、[信号目录](doc/zh/信号目录.md)、[OTel 映射说明](doc/zh/OTel映射说明.md)、[运维排障](doc/zh/运维排障.md)、[长周期任务与 Webhook](doc/zh/长周期任务与Webhook.md)、[A2A 集成指南](doc/zh/A2A集成指南.md)和[开发指南](doc/zh/开发指南.md)。
 
 ## 安装
 
@@ -134,6 +134,10 @@ with ObservabilitySdk.start() as sdk:
 当官方 A2A 实现持有 Span 时，可用 `observe.enrich_a2a_span(span, name, attributes)` 补充属性。仅当 SDK 启用、Span 正在录制且名称是已配置的 A2A 名称时返回 `True`；不创建或结束 Span，也不要求必填属性。`observe.borrow_a2a_span(span, name, attributes)` 返回绑定同一录制中 Span 的 `ObservationSpan`（`owned=False`），关闭或结束该句柄不会结束底层 Span。两者与 `trace()` 使用相同的扩展与属性规则。
 
 `A2AStreamCancellation` 注册在批处理器之前。在官方流订阅的 cancel 调用外使用 `with A2AStreamCancellation.make_current("task-t"):`，服务端 `SendStreamingMessage-end` Span 会写入 `gen_ai.agent.a2a.operation.name=SendStreamingMessage`、`a2a.stream.cancelled=True` 以及可选的扩展名。
+
+## 可选 A2A 适配包
+
+仓库内的可选包 `openan-observability-sdk-a2a` 基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：它在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装，并在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册。完整配置、Scope 行为、属性映射与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。本分支仅包含文档，不含适配包源码或测试。
 
 ## Trace Context 传播
 

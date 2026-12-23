@@ -11,5 +11,6 @@ The Python package ports the Java core SDK behavior and public equivalents; Java
 5. [OTel mapping](otel-mapping.md): how SDK inputs map to spans, metrics, logs, resource, instrumentation scope, and exemplars.
 6. [Durable tasks and webhooks](durable-task-context.md): `TaskTraceContext`, carrier storage, callback restoration, and host responsibilities.
 7. [Operations and troubleshooting](operations.md): flush/close/update behavior, failure counts, timeouts, certificates, Collector checks, and instance identity.
+8. [A2A integration](a2a-integration.md): optional adapter built on the official experimental A2A OpenTelemetry plugin; installation, registration, recorded telemetry, attribute mapping, callbacks, disabling, and limitations.
 
 For the project overview and quick start, see the [README](../../README.md).

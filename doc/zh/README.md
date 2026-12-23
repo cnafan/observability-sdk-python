@@ -11,5 +11,6 @@ Python 包移植 Java 核心 SDK 的行为和对应公开能力，不包含 Java
 5. [OTel 映射说明](OTel映射说明.md)：SDK 输入如何映射为 Span、Metric、Log、Resource、Instrumentation Scope 与 exemplar。
 6. [长周期任务与 Webhook](长周期任务与Webhook.md)：`TaskTraceContext`、载体保存、回调恢复与宿主职责。
 7. [运维排障](运维排障.md)：flush/close/update 行为、失败计数、超时、证书、Collector 检查与实例标识。
+8. [A2A 集成指南](A2A集成指南.md)：基于官方实验性 A2A OpenTelemetry 插件的可选适配包；安装、注册、记录的遥测数据、属性映射、回调、禁用行为与限制。
 
 项目概览与快速开始见 [README](../../README.zh-CN.md)。

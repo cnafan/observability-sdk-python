@@ -21,7 +21,7 @@ Application code ──> OpenAN SDK ──> OpenTelemetry SDK ──OTLP──> 
 
 Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A-T, agent, and workflow definitions are version `1.0.0`, aligned with the Java core SDK v1.0.0. This package ports the Java core behavior and public equivalents; the Java-only adapter modules (`observability-sdk-a2a-java` and `observability-sdk-log4j2`) are not included. All duration metrics are recorded in **seconds** (the YAML unit is `s`). The tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version).
 
-See the [documentation index](doc/en/README.md) for all guides: [API reference](doc/en/api-reference.md), [configuration](doc/en/configuration.md), [signal catalog](doc/en/signal-catalog.md), [OTel mapping](doc/en/otel-mapping.md), [operations](doc/en/operations.md), [durable tasks](doc/en/durable-task-context.md), and [development guide](doc/en/development-guide.md).
+See the [documentation index](doc/en/README.md) for all guides: [API reference](doc/en/api-reference.md), [configuration](doc/en/configuration.md), [signal catalog](doc/en/signal-catalog.md), [OTel mapping](doc/en/otel-mapping.md), [operations](doc/en/operations.md), [durable tasks](doc/en/durable-task-context.md), [A2A integration](doc/en/a2a-integration.md), and [development guide](doc/en/development-guide.md).
 
 ## Install
 
@@ -136,6 +136,10 @@ with ObservabilitySdk.start() as sdk:
 When the official A2A implementation owns the span, enrich it with `observe.enrich_a2a_span(span, name, attributes)`. It returns `True` only for an enabled SDK, a recording span, and a configured A2A name; it neither creates nor ends the span and does not require mandatory attributes. `observe.borrow_a2a_span(span, name, attributes)` returns an `ObservationSpan` bound to the same recording span (`owned=False`); closing or ending that handle never ends the underlying span. Both use the same extension/attribute rules as `trace()`.
 
 `A2AStreamCancellation` is registered before the batch span processor. Use `with A2AStreamCancellation.make_current("task-t"):` around the official stream subscription's cancel call; server `SendStreamingMessage-end` spans then receive `gen_ai.agent.a2a.operation.name=SendStreamingMessage`, `a2a.stream.cancelled=True`, and the optional extension name.
+
+## Optional A2A adapter
+
+The optional in-repository package `openan-observability-sdk-a2a` builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it. It adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, and limitations. The adapter sources and tests are not present on this documentation-only branch.
 
 ## Trace context propagation
 
