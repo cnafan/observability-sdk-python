@@ -8,11 +8,8 @@ Trace 上下文传播和流生命周期仍由 `a2a.plugins.otel.OpenTelemetryPlu
 
 ## 安装
 
-```bash
-pip install openan-observability-sdk-a2a
-```
-
-在本仓库中，先确保核心 SDK 已安装到当前环境，然后：
+该可选包尚未发布到 PyPI。请先安装核心 SDK（`openan-observability-sdk` 1.0.0），
+再从本仓库安装适配包：
 
 ```bash
 pip install -e a2a

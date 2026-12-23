@@ -11,11 +11,8 @@ Requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and
 
 ## Install
 
-```bash
-pip install openan-observability-sdk-a2a
-```
-
-From this repository, with the core SDK already installed in the environment:
+This optional package has not been published to PyPI yet. Install it from this
+repository after installing the core SDK (`openan-observability-sdk` 1.0.0):
 
 ```bash
 pip install -e a2a
