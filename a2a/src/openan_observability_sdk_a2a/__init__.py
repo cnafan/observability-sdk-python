@@ -18,6 +18,7 @@
 """Optional OpenAN enrichment for the official A2A Python SDK OpenTelemetry plugin."""
 
 from openan_observability_sdk_a2a.options import A2AEnrichmentOptions
+from openan_observability_sdk_a2a.plugin import OpenanEnrichmentPlugin, create_a2a_plugin
 
-__all__ = ["A2AEnrichmentOptions"]
+__all__ = ["A2AEnrichmentOptions", "OpenanEnrichmentPlugin", "create_a2a_plugin"]
 
