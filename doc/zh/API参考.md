@@ -1,6 +1,6 @@
 # OpenAN Python 可观测性 SDK：API 参考
 
-[English](../en/api-reference.md) · [文档索引](README.md) · [配置指南](配置指南.md) · [信号目录](信号目录.md) · [OTel 映射说明](OTel映射说明.md) · [运维排障](运维排障.md) · [长周期任务与 Webhook](长周期任务与Webhook.md) · [开发指南](开发指南.md)
+[English](../en/api-reference.md) · [文档索引](README.md) · [配置指南](配置指南.md) · [信号目录](信号目录.md) · [OTel 映射说明](OTel映射说明.md) · [运维排障](运维排障.md) · [长周期任务与 Webhook](长周期任务与Webhook.md) · [A2A 集成指南](A2A集成指南.md) · [开发指南](开发指南.md)
 
 本文介绍当前开发版本的公开 API，与 Java 核心 SDK v1.0.0 对齐。需要 Python 3.10 或更高版本。本包只覆盖 Java 核心模块，不移植 Java 专用适配器。所有时长指标单位为秒。Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`（不设置 Scope 版本）。[Java 到 Python API 映射](#java-到-python-api-映射)总结了常见习惯用法差异，但不是完整的 API 等价表。
 
@@ -150,6 +150,16 @@ with TraceContextPropagation.extract_to_current(headers):
 ## `A2AStreamCancellation`
 
 `A2AStreamCancellation` 是 OpenTelemetry `SpanProcessor`，注册在批 Span 处理器之前。`with A2AStreamCancellation.make_current(extension=None):` 标记同步流取消调用；服务端 `SendStreamingMessage-end` Span 会写入 `gen_ai.agent.a2a.operation.name=SendStreamingMessage`、`a2a.stream.cancelled=True`，并在扩展是已配置扩展名时写入 `gen_ai.agent.a2at.extension.name`。
+
+## A2A 适配包（可选）
+
+`openan-observability-sdk-a2a` 是可选的 Python 包，复用官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 创建主 `CLIENT`/`SERVER` Span、传播 W3C 上下文并管理流生命周期。核心 SDK 不依赖它，且它尚未单独发布到 PyPI。该包导出：
+
+- `create_a2a_plugin(sdk_or_observe, *, options=None)`：返回 `SequentialPluginManager`，其中官方插件在前、`OpenanEnrichmentPlugin` 在后；`sdk_or_observe` 可以是 `ObservabilitySdk` 或 `Observability`。
+- `A2AEnrichmentOptions(attribute_provider=None, response_observer=None)`：保存可选的同步回调。`attribute_provider(operation, request, side)` 返回要合并到协议映射之上的属性；`response_observer(operation, request, response, span)` 观察 unary 与流结果。
+- `OpenanEnrichmentPlugin(observe, options=None)`：用于手动组合的增强插件；必须把官方插件注册在它之前。
+
+请在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))`。增强逻辑在官方主 Span 上写入经校验的 OpenAN 属性，为 `SendStreamingMessage` 与 `SubscribeToTask` 增加 `-event`/`-end` 子 Span，并在 `a2at.observability` Scope 下记录仅客户端的 `gen_ai.client.operation.duration` 与流式耗时；服务端不记录耗时指标。官方插件创建的 Span 使用 `a2a-python-sdk.otel` Scope；被复用的传输层服务端 Span 保留传输层 Scope。增强逻辑不创建、也不结束主 Span。安装方式、方法与属性表、回调、禁用行为及限制见 [A2A 集成指南](A2A集成指南.md)。
 
 ## Java 到 Python API 映射
 

@@ -1,6 +1,6 @@
 # OpenAN Observability SDK for Python: API Reference
 
-[简体中文](../zh/API参考.md) · [Documentation index](README.md) · [Configuration](configuration.md) · [Signal catalog](signal-catalog.md) · [OTel mapping](otel-mapping.md) · [Operations](operations.md) · [Durable tasks](durable-task-context.md) · [Development guide](development-guide.md)
+[简体中文](../zh/API参考.md) · [Documentation index](README.md) · [Configuration](configuration.md) · [Signal catalog](signal-catalog.md) · [OTel mapping](otel-mapping.md) · [Operations](operations.md) · [Durable tasks](durable-task-context.md) · [A2A integration](a2a-integration.md) · [Development guide](development-guide.md)
 
 This reference describes the public API in the current development build, aligned with the Java core SDK v1.0.0. Python 3.10 or later is required. The package covers the Java core module only; Java-specific adapter modules are not ported. All duration metrics use seconds. The tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version). The [Java to Python API mapping](#java-to-python-api-mapping) summarizes common idiom differences; it is not a complete API equivalence.
 
@@ -150,6 +150,16 @@ with TraceContextPropagation.extract_to_current(headers):
 ## `A2AStreamCancellation`
 
 `A2AStreamCancellation` is an OpenTelemetry `SpanProcessor` registered before the batch span processor. `with A2AStreamCancellation.make_current(extension=None):` marks a synchronous stream-cancel call; a server `SendStreamingMessage-end` span then receives `gen_ai.agent.a2a.operation.name=SendStreamingMessage`, `a2a.stream.cancelled=True`, and (when the extension is a configured extension name) `gen_ai.agent.a2at.extension.name`.
+
+## A2A adapter (optional package)
+
+`openan-observability-sdk-a2a` is an optional Python package that reuses the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` for main `CLIENT`/`SERVER` spans, W3C propagation, and the stream lifecycle. The core SDK does not depend on it, and it is not yet separately published on PyPI. The package exports:
+
+- `create_a2a_plugin(sdk_or_observe, *, options=None)` returns a `SequentialPluginManager` containing the official plugin followed by `OpenanEnrichmentPlugin`; `sdk_or_observe` may be an `ObservabilitySdk` or an `Observability` facade.
+- `A2AEnrichmentOptions(attribute_provider=None, response_observer=None)` holds optional synchronous callbacks. `attribute_provider(operation, request, side)` returns attributes to merge over the protocol mapping; `response_observer(operation, request, response, span)` observes unary and stream results.
+- `OpenanEnrichmentPlugin(observe, options=None)` is the enrichment plugin for manual composition; register the official plugin before it.
+
+Call `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. Enrichment writes validated OpenAN attributes on the official main span, adds `-event`/`-end` children for `SendStreamingMessage` and `SubscribeToTask`, and records client-only `gen_ai.client.operation.duration` and streaming duration under the `a2at.observability` scope; servers record no duration metrics. Spans created by the official plugin use the `a2a-python-sdk.otel` scope; reused transport server spans keep their transport scope. Enrichment never creates or ends the main span. See the [A2A integration guide](a2a-integration.md) for installation, method and attribute tables, callbacks, disable behavior, and limitations.
 
 ## Java to Python API mapping
 
