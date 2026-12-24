@@ -202,13 +202,14 @@ class ExporterWiringTest(unittest.TestCase):
         for mock in (mocks.grpc_span, mocks.grpc_metric, mocks.grpc_log):
             self.assertIs(credentials, mock.call_args.kwargs["credentials"])
 
-    def test_zero_export_timeout_uses_unbounded_exporter_deadline(self) -> None:
+    def test_zero_export_timeout_uses_one_year_exporter_deadline(self) -> None:
         config = self._resolved(
             protocol="http/protobuf",
             endpoint="http://collector.example:4318",
             export_timeout=0,
         )
         self.assertEqual(0.0, config.export_timeout)
+        self.assertEqual(365 * 24 * 60 * 60.0, _NO_EXPORT_DEADLINE_SECONDS)
         with _patched_exporters() as mocks:
             _build_exporters(config)
 
