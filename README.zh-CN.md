@@ -137,7 +137,7 @@ with ObservabilitySdk.start() as sdk:
 
 ## 可选 A2A 适配包
 
-仓库内的可选包 `openan-observability-sdk-a2a` 基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：它在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装，并在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册。完整配置、Scope 行为、属性映射与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。本分支仅包含文档，不含适配包源码或测试。
+仓库内的可选包 `openan-observability-sdk-a2a` 基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：它在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装，并在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册。完整配置、Scope 行为、属性映射与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。适配包源码与测试位于仓库的 `a2a/` 目录。
 
 ## Trace Context 传播
 
@@ -211,7 +211,7 @@ python -m pip install -e .
 git diff --check
 ```
 
-自包含 unittest 套件包含 118 个测试。测试覆盖 YAML 加载与 Java parity、信号名称、Trace 与扩展规则、Metric 与维度、Log 与脱敏、配置解析与诊断、PEM/DER 证书及临时文件清理、真实 OTLP HTTP Exporter 路径与 Header、flush 硬超时、Exporter 更新与关闭竞态、实例标识、Trace 传播（包括 wrap 辅助方法）、流取消、`set_enabled` 运行时开关，以及集成冒烟脚本的离线支撑逻辑。
+自包含 unittest 套件覆盖 YAML 加载与 Java parity、信号名称、Trace 与扩展规则、Metric 与维度、Log 与脱敏、配置解析与诊断、PEM/DER 证书及临时文件清理、真实 OTLP HTTP Exporter 路径与 Header、flush 硬超时、Exporter 更新与关闭竞态、实例标识、Trace 传播（包括 wrap 辅助方法）、流取消、`set_enabled` 运行时开关，以及集成冒烟脚本的离线支撑逻辑。
 
 可选的真实链路集成冒烟检查会用真实 Docker 化 OpenTelemetry Collector 与真实 `a2a-sdk` HTTP 服务端/客户端运行 SDK；这些检查不在离线套件中。准备好 Docker、OpenSSL 以及可选的 A2A 依赖后执行：
 
