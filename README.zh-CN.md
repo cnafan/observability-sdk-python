@@ -137,7 +137,7 @@ with ObservabilitySdk.start() as sdk:
 
 ## 可选 A2A 适配包
 
-仓库内的可选包 `openan-observability-sdk-a2a` 基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：它在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装，并在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册。完整配置、Scope 行为、属性映射与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。
+仓库内的可选包 `openan-observability-sdk-a2a` 基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：它在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装，并在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册。完整配置、Scope 行为、属性映射与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。适配包源码与测试位于仓库的 `a2a/` 目录。
 
 ## Trace Context 传播
 
@@ -250,7 +250,7 @@ python -m pip install -e .
 git diff --check
 ```
 
-本分支的核心 unittest 套件包含 159 个测试。多数使用内存 OpenTelemetry Exporter；`tests/test_otlp_http.py` 还使用真实 OTLP/HTTP Exporter 对接回环 HTTP 服务器，`tests/test_exporter_wiring.py` 用被 mock 的 HTTP/gRPC Exporter 类检查真实 Exporter 构建路径，`tests/test_propagation.py` 在全新 Python 子进程中恢复捕获的 Header。测试覆盖 YAML 加载、Java parity 与加载器 schema 负向规则；信号名称、Trace 与扩展规则、Metric 与维度、Log 与脱敏；标准库 logging handler（marker 过滤、属性提取、级别映射、Trace 上下文选择与故障隔离）；配置解析与诊断；PEM/DER 证书及临时文件清理；Exporter 选择、Header、超时与 TLS 装配；OTLP/HTTP 失败与恢复；flush 硬超时、Exporter 更新与关闭竞态；实例标识；Trace 传播（包括 wrap 辅助方法与跨进程任务上下文恢复）；流取消；以及 `set_enabled` 运行时开关。
+多数使用内存 OpenTelemetry Exporter；`tests/test_otlp_http.py` 还使用真实 OTLP/HTTP Exporter 对接回环 HTTP 服务器，`tests/test_exporter_wiring.py` 用被 mock 的 HTTP/gRPC Exporter 类检查真实 Exporter 构建路径，`tests/test_propagation.py` 在全新 Python 子进程中恢复捕获的 Header。测试覆盖 YAML 加载、Java parity 与加载器 schema 负向规则；信号名称、Trace 与扩展规则、Metric 与维度、Log 与脱敏；标准库 logging handler（marker 过滤、属性提取、级别映射、Trace 上下文选择与故障隔离）；配置解析与诊断；PEM/DER 证书及临时文件清理；Exporter 选择、Header、超时与 TLS 装配；OTLP/HTTP 失败与恢复；flush 硬超时、Exporter 更新与关闭竞态；实例标识；Trace 传播（包括 wrap 辅助方法与跨进程任务上下文恢复）；流取消；以及 `set_enabled` 运行时开关。
 
 安装适配器、其测试依赖与核心 SDK 后，运行适配器套件（本分支 52 个测试）：
 

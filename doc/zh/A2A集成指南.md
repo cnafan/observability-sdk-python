@@ -282,11 +282,11 @@ unary 操作不会产生 `-event` 或 `-end` 子 Span。响应为最终响应时
 - 官方插件为实验性。请只在锁定范围内升级 `a2a-sdk`，并重新验证集成行为；未来版本可能改变插件 API 或其属性。
 - 增强插件通过公开属性 `a2a.method.name` 和录制中 Span 的 kind 识别官方主 Span。如果官方插件改名或不再写入该属性，增强会安全地变为 no-op；协议调用仍由官方插件正常完成。
 - 只有经过官方插件钩子路径的调用才会被增强。绕过官方已注册插件的自定义 handler 或 transport 不会被自动观测，适配包也不会修改任意 A2A 代码。
-- 适配包要求核心 `openan-observability-sdk>=1.0.0,<2`，并使用其 A2A Span 辅助接口和信号定义。本分支已将核心包版本对齐到 1.0.0。
+- 适配包要求核心 `openan-observability-sdk>=1.0.0,<2`，并使用其 A2A Span 辅助接口和信号定义。核心包版本已对齐到 1.0.0，适配包源码与测试位于 `a2a/` 目录。
 - 不要在组合管理器之外再注册第二个官方 `OpenTelemetryPlugin`，也不要同时启用 legacy A2A tracing。官方插件在构造时会关闭 legacy tracing。
 - 映射有意忽略消息正文、artifact 内容、推送通知 URL 与 token 以及认证请求头。应用回调会接收原始协议请求和响应载荷，需自行妥善处理这些数据。
 
-本分支的核心测试套件有 159 个测试，`a2a/tests` 下有 52 个适配器测试。适配器测试在进程内使用已安装的 `a2a-sdk` 1.4.1 插件与 proto 类型、内存 OpenTelemetry Exporter 和假客户端传输；它们不启动网络服务器，也不调用外部 A2A 对端。安装适配器、其测试依赖与核心 SDK 后，可使用以下命令运行：
+适配包在 `a2a/tests` 下有 52 个测试；核心测试套件使用 `python -m unittest discover -s tests` 运行。适配器测试在进程内使用已安装的 `a2a-sdk` 1.4.1 插件与 proto 类型、内存 OpenTelemetry Exporter 和假客户端传输；它们不启动网络服务器，也不调用外部 A2A 对端。安装适配器、其测试依赖与核心 SDK 后，可使用以下命令运行：
 
 ```powershell
 $env:PYTHONPATH = 'a2a/src'
