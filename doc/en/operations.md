@@ -58,4 +58,4 @@ For trace gaps, capture and propagate context across threads and W3C headers acr
 
 ## Verification boundary
 
-The Python unit tests use in-memory OpenTelemetry exporters and fake exporters; they do not require a Collector or network access and do not establish end-to-end delivery with a real Collector and backend. Validate the actual protocol, TLS, authentication, Collector pipelines, and backend queries in the target deployment.
+The Python unit tests use in-memory OpenTelemetry exporters and fake exporters; they do not require a Collector or network access and do not establish end-to-end delivery with a real Collector and backend. The optional [integration smoke tests](integration-smoke.md) (`scripts/integration_smoke.py`) cover OTLP delivery to a real Docker Collector over plaintext, server TLS, and mTLS for HTTP/protobuf and gRPC, plus a real `a2a-sdk` HTTP client/server round trip; they still do not validate the target backend or production authentication. Validate the actual protocol, TLS, authentication, Collector pipelines, and backend queries in the target deployment.
