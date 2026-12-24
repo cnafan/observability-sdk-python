@@ -137,7 +137,7 @@ $env:PYTHONPATH = "$PWD\a2a\src"
 .\.venv\Scripts\python.exe -m unittest discover -s a2a\tests -v
 ```
 
-The tests do not establish end-to-end delivery to a real Collector or backend, and they do not perform real gRPC or TLS handshakes. See [integration coverage](integration-coverage.md) for the exact boundary and [operations](operations.md) for deployment verification.
+The offline tests do not establish end-to-end delivery to a real Collector or backend and do not perform real gRPC or TLS handshakes. The optional [integration smoke tests](integration-smoke.md) run the real SDK against a Dockerized Collector (plaintext, server TLS, and mTLS over OTLP HTTP/protobuf and gRPC) and a real `a2a-sdk` HTTP client/server; they still do not validate the target backend or production authentication. See [integration coverage](integration-coverage.md) for the exact offline boundary and [operations](operations.md) for deployment verification.
 
 ## 8. Commits and pull requests
 
