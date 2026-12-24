@@ -158,7 +158,8 @@ class OpenanLoggingHandler(logging.Handler):
     record that reaches the handler is exported.
 
     Args:
-        observe: The :class:`Observability` facade used for export.
+        observe: The :class:`Observability` facade used for export. Must be
+            an instance of :class:`Observability`.
         event_name: Event name passed to ``observe.log`` (structured mode) or
             ``observe.log_record`` (general mode). Must be non-blank.
         marker: Optional marker value. A record opts in with
@@ -176,7 +177,8 @@ class OpenanLoggingHandler(logging.Handler):
         attributes: Optional static attributes merged into every exported
             record. Record fields take precedence over static values. The
             ``traceId`` and ``spanId`` keys are always consumed for context
-            propagation and removed from the exported attributes.
+            propagation and removed from the exported attributes. The
+            internal marker key is never exported, even if supplied here.
 
     Notes:
         * Standard ``LogRecord`` fields (``msg``, ``args``, ``levelname``,
@@ -212,8 +214,8 @@ class OpenanLoggingHandler(logging.Handler):
         attributes: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__()
-        if observe is None:
-            raise TypeError("observe is required")
+        if not isinstance(observe, Observability):
+            raise TypeError("observe must be an Observability facade")
         if not isinstance(event_name, str) or not event_name.strip():
             raise ValueError("event_name must be a non-blank string")
         if marker is not None and (
@@ -268,7 +270,9 @@ class OpenanLoggingHandler(logging.Handler):
         return False
 
     def _collect_attributes(self, record: logging.LogRecord) -> dict[str, Any]:
-        attributes: dict[str, Any] = dict(self._attributes)
+        attributes: dict[str, Any] = {
+            key: value for key, value in self._attributes.items() if key not in _INTERNAL_LOG_RECORD_FIELDS
+        }
         for key, value in record.__dict__.items():
             if key in _STANDARD_LOG_RECORD_FIELDS:
                 continue
