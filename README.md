@@ -213,7 +213,7 @@ Run the self-contained test suite and lint check (no Collector or network access
 git diff --check
 ```
 
-The self-contained unittest suite covers YAML loading and Java parity, signal names, traces and extension rules, metrics and dimensions, logs and redaction, configuration resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, the `set_enabled` runtime gate, and the offline integration-smoke support logic.
+The self-contained unittest suite covers YAML loading and Java parity, signal names, traces and extension rules, metrics and dimensions, logs and redaction, configuration resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, the `set_enabled` runtime gate, and the offline integration-smoke support logic (including the authentication gateway and hanging-server helper).
 
 The optional real integration smoke checks run the SDK against a Dockerized OpenTelemetry Collector and a real `a2a-sdk` HTTP server and client; they are not part of the offline suite. With Docker, OpenSSL, and the optional A2A dependencies available:
 
@@ -221,7 +221,7 @@ The optional real integration smoke checks run the SDK against a Dockerized Open
 .\.venv\Scripts\python.exe scripts\integration_smoke.py all
 ```
 
-See the [integration smoke guide](doc/en/integration-smoke.md) for the Collector matrix (plaintext, server TLS, and mTLS over OTLP HTTP/protobuf and gRPC), the A2A streaming check, options, and cleanup behavior.
+See the [integration smoke guide](doc/en/integration-smoke.md) for the Collector matrix (plaintext, server TLS, and mTLS over OTLP HTTP/protobuf and gRPC), the authenticated HTTP mode through a local TLS gateway (Bearer token plus a custom `x-openan-api-key` header, with rejected-credential checks), negative TLS/mTLS checks, the flush-deadline check, the A2A streaming check, options, and cleanup behavior. `examples/collector_tls.py` and the example Collector YAML files show how to configure TLS, mTLS, and headers for a real deployment.
 
 Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference, signal catalog, and development guide. The Python package ports only the Java core module; Java-specific adapters are out of scope.
 
