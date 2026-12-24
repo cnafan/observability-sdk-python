@@ -275,7 +275,7 @@ unary 操作不会产生 `-event` 或 `-end` 子 Span。响应为最终响应时
 | Java A2A 增强器 | 复用官方插件的基础 Span，补充 OpenAN 协议属性、`-event`/`-end` 子 Span 和客户端指标。增强插件不创建自己的基础 Span。 |
 | `ObservedHttpHandler` | 无需单独的 Python 包装。官方插件统一覆盖 `DefaultRequestHandlerV2` 路径，包括 HTTP 和 gRPC 传输层服务端 Span。 |
 
-本适配包不提供与 Java Log4j2 日志桥对应的 Python 能力；它只增加 Trace 与 Metric。
+本适配包只增加 Trace 与 Metric，不单独提供日志桥接。如果还需要导出 Python 应用日志，可以把核心 SDK 的 `OpenanLoggingHandler` 挂到标准库 logger 上（见 [API 参考](API参考.md#openanlogginghandler标准库-logging)）。
 
 ## 限制与验证
 

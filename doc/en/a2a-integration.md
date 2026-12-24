@@ -275,7 +275,7 @@ The environment variable is read when the official plugin is constructed, so set
 | Java A2A enrichers | Reuse the official plugin's base span and add OpenAN protocol attributes, `-event`/`-end` children, and client metrics. Enrichment does not create its own base span. |
 | `ObservedHttpHandler` | No separate Python wrapper. The official plugin covers the `DefaultRequestHandlerV2` path uniformly, including HTTP and gRPC transport server spans. |
 
-There is no Python equivalent of the Java Log4j2 log bridge in this adapter; it adds traces and metrics only.
+This adapter adds traces and metrics only; it does not ship its own log bridge. Applications that also want Python application logs exported can attach the core SDK's `OpenanLoggingHandler` to their standard-library logger (see the [API reference](api-reference.md#openanlogginghandler-standard-library-logging)).
 
 ## Limitations and verification
 
