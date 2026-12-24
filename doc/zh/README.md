@@ -2,7 +2,7 @@
 
 [English](../en/README.md)
 
-Python 包移植 Java 核心 SDK 的行为和对应公开能力，不包含 Java 专用适配模块。这些文档描述当前源码分支以及最终合并后的 Python SDK 行为。
+Python 包移植 Java 核心 SDK 的行为和对应公开能力；Java Log4j2 Appender 由标准库 `OpenanLoggingHandler` 替代，不包含 Java 专用 A2A 适配模块。这些文档描述当前源码分支以及最终合并后的 Python SDK 行为。
 
 1. [开发指南](开发指南.md)：包结构、启动、信号记录、上下文、测试与贡献流程。
 2. [配置指南](配置指南.md)：代码与环境变量配置、优先级、TLS、批处理/超时限制、运行时更新与诊断。

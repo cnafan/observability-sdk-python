@@ -19,7 +19,7 @@ Application code ──> OpenAN SDK ──> OpenTelemetry SDK ──OTLP──> 
 | Workflow | Workflow and step spans | Workflow and step duration/count | `workflow` and `step` events |
 | Agent | Agent substep spans | Substep duration/count and token usage | `agent.lcm` and `substep` events |
 
-Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A-T, agent, and workflow definitions are version `1.0.0`, aligned with the Java core SDK v1.0.0. This package ports the Java core behavior and public equivalents; the Java-only adapter modules (`observability-sdk-a2a-java` and `observability-sdk-log4j2`) are not included. All duration metrics are recorded in **seconds** (the YAML unit is `s`). The core tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version); the optional A2A adapter leaves official main spans under the official plugin's scope and uses `a2at.observability` for its enrichment.
+Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A-T, agent, and workflow definitions are version `1.0.0`, aligned with the Java core SDK v1.0.0. This package ports the Java core behavior and public equivalents; the Java Log4j2 appender is replaced by the standard-library [`OpenanLoggingHandler`](#standard-library-logging-handler), and the Java-only A2A adapter module (`observability-sdk-a2a-java`) is not included. All duration metrics are recorded in **seconds** (the YAML unit is `s`). The core tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version); the optional A2A adapter leaves official main spans under the official plugin's scope and uses `a2at.observability` for its enrichment.
 
 See the [documentation index](doc/en/README.md) for all guides: [API reference](doc/en/api-reference.md), [configuration](doc/en/configuration.md), [signal catalog](doc/en/signal-catalog.md), [OTel mapping](doc/en/otel-mapping.md), [operations](doc/en/operations.md), [durable tasks](doc/en/durable-task-context.md), [A2A integration](doc/en/a2a-integration.md), [business metrics view](doc/en/business-metrics-view.md), [integration coverage](doc/en/integration-coverage.md), and [development guide](doc/en/development-guide.md).
 
@@ -168,6 +168,45 @@ with ObservabilitySdk.start() as sdk:
 
 `TaskTraceContext.from_headers(mapping)` ignores every field except `traceparent`/`tracestate`, validates the span context, and returns `None` when no valid context exists. `saved.headers` is a read-only mapping.
 
+## Standard-library logging handler
+
+`OpenanLoggingHandler` is a standard `logging.Handler` that exports Python log records through the SDK; it adds no runtime dependency and mirrors the Java Log4j2 appender. Attach it to a dedicated logger, or to the root logger when every record should be considered. With `marker` set, only opted-in records are exported:
+
+```python
+import logging
+
+from openan_observability_sdk import (
+    OPENAN_MARKER_ATTRIBUTE,
+    ObservabilitySdk,
+    OpenanLoggingHandler,
+)
+
+with ObservabilitySdk.start() as sdk:
+    handler = OpenanLoggingHandler(
+        sdk.observe(), event_name="app.audit", marker="audit", general=True
+    )
+    logger = logging.getLogger("diagnosis-agent")
+    logger.addHandler(handler)
+    try:
+        logger.info(
+            "task accepted: %s",
+            "t-1",
+            extra={OPENAN_MARKER_ATTRIBUTE: "audit", "task.object": "t-1"},
+        )
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+        sdk.flush()
+```
+
+- `event_name` is required. `general=False` (the default) emits a structured log through `observe.log(event_name, ...)`; its attributes must satisfy the bundled definition for that event (for example, `message` requires `extension.name` and `task.type`, and message attributes are exported under `gen_ai.agent.a2at.*`). `general=True` emits a general log through `observe.log_record(...)` with `event_name`, the record creation time as the timestamp, and `exc_info[1]` as the exception (so only `exception.type`/`exception.message` are exported, never a traceback).
+- `marker=None` exports every record that reaches the handler; attaching the handler is then the opt-in. With a marker string, a record is exported only when `extra={"openan_marker": ...}` (`OPENAN_MARKER_ATTRIBUTE`) equals the marker or is a list/tuple/set/frozenset containing it. The marker never becomes a log attribute.
+- LogRecord extras are the non-standard fields of `record.__dict__` (including dotted names such as `task.object`); the static `attributes` mapping is applied first and record extras override matching keys. Standard fields (`msg`, `args`, `levelname`, `name`, `pathname`, `lineno`, `exc_info`, `exc_text`, `stack_info`, `created`, `message`, `asctime`, and the other standard `LogRecord` attributes) and `openan_marker` are never exported.
+- Severity is derived from `levelno`: `>= CRITICAL` → `FATAL`, `>= ERROR` → `ERROR`, `>= WARNING` → `WARN`, `>= INFO` → `INFO`, `>= DEBUG` → `DEBUG`, anything lower → `TRACE`. Custom levels therefore follow the same thresholds, and the handler's own level can be used to filter records before export.
+- `traceId` and `spanId` extras are removed from the attributes. When both are non-zero W3C hex values (32 and 16 characters), they become a remote sampled parent context. General mode keeps a valid current span and falls back to that remote context otherwise; structured mode prefers the remote context over the current one, matching the Java appender.
+- Export failures go through `Handler.handleError` and honor `logging.raiseExceptions`; they never propagate to the application's logging call. A closed SDK drops records without raising.
+- `handler.close()` closes only the handler; it does not flush or close the SDK. At shutdown, remove the handler from its loggers and close it first, then call `sdk.flush()`/`sdk.close()`, so records emitted during SDK teardown are not captured.
+
 ## OTLP configuration
 
 Explicit `SdkConfig` values take precedence over OpenTelemetry environment variables.
@@ -213,7 +252,7 @@ Run the self-contained core test suite and lint check (no Collector or external 
 git diff --check
 ```
 
-The core unittest suite contains 143 tests at this branch. Most use in-memory OpenTelemetry exporters; `tests/test_otlp_http.py` also drives real OTLP/HTTP exporters against a loopback HTTP server, `tests/test_exporter_wiring.py` checks the real exporter-building path with mocked HTTP/gRPC exporter classes, and `tests/test_propagation.py` restores captured headers in a fresh Python child process. The suite covers YAML loading, Java parity and loader schema negatives; signal names, traces and extension rules, metrics and dimensions, logs and redaction; configuration resolution and diagnostics; PEM/DER certificates and temporary-file cleanup; exporter selection, headers, timeouts and TLS wiring; OTLP/HTTP failure and recovery; flush hard timeouts, exporter updates and close races; instance identity; trace propagation (including wrap helpers and cross-process task-context restoration); stream cancellation; and the `set_enabled` runtime gate.
+The core unittest suite contains 159 tests at this branch. Most use in-memory OpenTelemetry exporters; `tests/test_otlp_http.py` also drives real OTLP/HTTP exporters against a loopback HTTP server, `tests/test_exporter_wiring.py` checks the real exporter-building path with mocked HTTP/gRPC exporter classes, and `tests/test_propagation.py` restores captured headers in a fresh Python child process. The suite covers YAML loading, Java parity and loader schema negatives; signal names, traces and extension rules, metrics and dimensions, logs and redaction; the standard-library logging handler (marker filtering, attribute extraction, severity mapping, trace context selection, and failure isolation); configuration resolution and diagnostics; PEM/DER certificates and temporary-file cleanup; exporter selection, headers, timeouts and TLS wiring; OTLP/HTTP failure and recovery; flush hard timeouts, exporter updates and close races; instance identity; trace propagation (including wrap helpers and cross-process task-context restoration); stream cancellation; and the `set_enabled` runtime gate.
 
 With the adapter, its test dependencies, and the core SDK installed, run the adapter suite (52 tests at this branch):
 
@@ -224,7 +263,7 @@ $env:PYTHONPATH = "$PWD\a2a\src"
 
 The tests do not establish end-to-end delivery to a real Collector or backend, and they do not perform real gRPC or TLS handshakes. See the [integration coverage](doc/en/integration-coverage.md) page for the exact boundary.
 
-Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference, signal catalog, and development guide. The core Python package ports the Java core module; the optional in-repository A2A adapter is separate, and Java-specific adapters (A2A-Java and Log4j2) are out of scope.
+Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference, signal catalog, and development guide. The core Python package ports the Java core module and replaces the Java Log4j2 appender with `OpenanLoggingHandler`; the optional in-repository A2A adapter is separate, and the Java-only A2A adapter is out of scope.
 
 ## License
 

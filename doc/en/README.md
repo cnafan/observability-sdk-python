@@ -2,7 +2,7 @@
 
 [简体中文](../zh/README.md)
 
-The Python package ports the Java core SDK behavior and public equivalents; Java-only adapter modules are not included. These documents describe the current source branch and the final merged behavior of the Python SDK.
+The Python package ports the Java core SDK behavior and public equivalents; the Java Log4j2 appender is replaced by the standard-library `OpenanLoggingHandler`, and the Java-only A2A adapter module is not included. These documents describe the current source branch and the final merged behavior of the Python SDK.
 
 1. [Development guide](development-guide.md): package layout, startup, signal recording, context, testing, and contribution workflow.
 2. [Configuration guide](configuration.md): code and environment configuration, precedence, TLS, batch/timeout limits, runtime updates, and diagnostics.
