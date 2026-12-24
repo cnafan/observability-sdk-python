@@ -199,6 +199,8 @@ with ObservabilitySdk.start() as sdk:
         sdk.flush()
 ```
 
+Runnable example: [`examples/logging_handler.py`](examples/logging_handler.py) shows structured and general handlers, marker filtering, and trace correlation through `traceId`/`spanId` extras.
+
 - `event_name` is required. `general=False` (the default) emits a structured log through `observe.log(event_name, ...)`; its attributes must satisfy the bundled definition for that event (for example, `message` requires `extension.name` and `task.type`, and message attributes are exported under `gen_ai.agent.a2at.*`). `general=True` emits a general log through `observe.log_record(...)` with `event_name`, the record creation time as the timestamp, and `exc_info[1]` as the exception (so only `exception.type`/`exception.message` are exported, never a traceback).
 - `marker=None` exports every record that reaches the handler; attaching the handler is then the opt-in. With a marker string, a record is exported only when `extra={"openan_marker": ...}` (`OPENAN_MARKER_ATTRIBUTE`) equals the marker or is a list/tuple/set/frozenset containing it. The marker never becomes a log attribute.
 - LogRecord extras are the non-standard fields of `record.__dict__` (including dotted names such as `task.object`); the static `attributes` mapping is applied first and record extras override matching keys. Standard fields (`msg`, `args`, `levelname`, `name`, `pathname`, `lineno`, `exc_info`, `exc_text`, `stack_info`, `created`, `message`, `asctime`, and the other standard `LogRecord` attributes) and `openan_marker` are never exported.
