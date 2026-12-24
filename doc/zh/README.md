@@ -14,6 +14,6 @@ Python 包移植 Java 核心 SDK 的行为和对应公开能力；Java Log4j2 Ap
 8. [A2A 集成指南](A2A集成指南.md)：基于官方实验性 A2A OpenTelemetry 插件的可选适配包；安装、注册、记录的遥测数据、属性映射、回调、禁用行为与限制。
 9. [业务指标视图](业务指标视图.md)：如何用已记录的 workflow、step、A2A、token 与错误信号回答业务问题；指标名称、维度、公式、查询与 exemplar。
 10. [集成覆盖](集成覆盖.md)：核心与适配器测试借助内存 exporter、被 mock 的 exporter、回环 HTTP 服务器和子进程验证了什么，以及哪些仍未验证。
-11. [集成冒烟测试](集成冒烟测试.md)：面向 Docker 化 Collector（明文/TLS/mTLS，OTLP HTTP/protobuf 与 gRPC）以及真实 A2A HTTP 服务端/客户端的可选端到端检查。
+11. [集成冒烟测试](集成冒烟测试.md)：面向 Docker 化 Collector（明文/TLS/mTLS，OTLP HTTP/protobuf 与 gRPC，经本地 TLS 网关的 Bearer token 与自定义 Header 认证，TLS/mTLS 负向检查，以及 flush 截止时间检查）与真实 A2A HTTP 服务端/客户端的可选端到端检查。
 
 项目概览与快速开始见 [README](../../README.zh-CN.md)。

@@ -14,6 +14,6 @@ The Python package ports the Java core SDK behavior and public equivalents; the 
 8. [A2A integration](a2a-integration.md): optional adapter built on the official experimental A2A OpenTelemetry plugin; installation, registration, recorded telemetry, attribute mapping, callbacks, disabling, and limitations.
 9. [Business metrics view](business-metrics-view.md): how recorded workflow, step, A2A, token, and error signals answer business questions; metric names, dimensions, formulas, queries, and exemplars.
 10. [Integration coverage](integration-coverage.md): what the core and adapter tests verify with in-memory exporters, mocked exporters, a loopback HTTP server, and a child process, and what remains unverified.
-11. [Real integration smoke tests](integration-smoke.md): opt-in end-to-end checks against a Dockerized Collector (plaintext/TLS/mTLS, OTLP HTTP/protobuf and gRPC) and a real A2A HTTP server/client.
+11. [Real integration smoke tests](integration-smoke.md): opt-in end-to-end checks against a Dockerized Collector (plaintext/TLS/mTLS, OTLP HTTP/protobuf and gRPC, authenticated HTTP via a local TLS gateway with a Bearer token and a custom header, negative TLS/mTLS checks, and a flush-deadline check) and a real A2A HTTP server/client.
 
 For the project overview and quick start, see the [README](../../README.md).
