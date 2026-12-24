@@ -212,6 +212,38 @@ class LoggingHandlerTest(unittest.TestCase):
             self.assertEqual(0, first.trace_id)
             self.assertEqual(0, first.span_id)
 
+    def test_static_marker_attribute_is_never_exported(self):
+        with MemoryTelemetry() as telemetry:
+            handler = OpenanLoggingHandler(
+                telemetry.observe,
+                event_name="app",
+                marker="audit",
+                general=True,
+                attributes={OPENAN_MARKER_ATTRIBUTE: "audit", "task.object": "obj"},
+            )
+            logger = self._logger("static-marker-general")
+            logger.addHandler(handler)
+            logger.info("unmarked")
+            logger.info("tagged", extra={OPENAN_MARKER_ATTRIBUTE: "audit"})
+            logs = telemetry.logs()
+            self.assertEqual(["tagged"], [log.body for log in logs])
+            self.assertEqual({"task.object": "obj"}, dict(logs[0].attributes))
+            self.assertNotIn(OPENAN_MARKER_ATTRIBUTE, logs[0].attributes)
+
+        with MemoryTelemetry() as telemetry:
+            handler = OpenanLoggingHandler(
+                telemetry.observe,
+                event_name="message",
+                attributes={OPENAN_MARKER_ATTRIBUTE: "audit", **TASK},
+            )
+            logger = self._logger("static-marker-structured")
+            logger.addHandler(handler)
+            logger.info("structured")
+            logs = telemetry.logs()
+            self.assertEqual(1, len(logs))
+            self.assertEqual(STRUCTURED_TASK, dict(logs[0].attributes))
+            self.assertNotIn(OPENAN_MARKER_ATTRIBUTE, logs[0].attributes)
+
     def test_structured_mode_does_not_export_timestamp_or_exception(self):
         with MemoryTelemetry() as telemetry:
             handler = OpenanLoggingHandler(telemetry.observe, event_name="message", attributes=TASK)
@@ -589,8 +621,9 @@ class LoggingHandlerTest(unittest.TestCase):
     def test_constructor_validation_and_handler_level(self):
         with MemoryTelemetry() as telemetry:
             observe = telemetry.observe
-            with self.assertRaises(TypeError):
-                OpenanLoggingHandler(None, event_name="app")  # type: ignore[arg-type]
+            for invalid_observe in (None, object(), mock.Mock()):
+                with self.subTest(observe=invalid_observe), self.assertRaises(TypeError):
+                    OpenanLoggingHandler(invalid_observe, event_name="app")  # type: ignore[arg-type]
             for event_name in ("", "   ", None):
                 with self.subTest(event_name=event_name), self.assertRaises(ValueError):
                     OpenanLoggingHandler(observe, event_name=event_name)  # type: ignore[arg-type]
