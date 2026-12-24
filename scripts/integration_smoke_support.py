@@ -28,13 +28,18 @@ entry point adds the SDK scenarios and the real A2A transport smoke test.
 from __future__ import annotations
 
 import atexit
+import hmac
+import http.client
+import http.server
 import json
 import os
 import re
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,6 +64,8 @@ MODES: dict[str, tuple[str, str]] = {
     "mtls-http": ("http/protobuf", "mtls"),
     "mtls-grpc": ("grpc", "mtls"),
 }
+AUTH_MODE = "auth-http"
+ALL_MODES: tuple[str, ...] = (*MODES, AUTH_MODE)
 SECURITY_PROFILES = ("plain", "tls", "mtls")
 ACTIVE_CONTAINERS: set[str] = set()
 
@@ -157,8 +164,15 @@ def _run_openssl(openssl: str, *arguments: str) -> None:
         raise SmokeError(f"OpenSSL command failed ({' '.join(arguments[:2])}): {detail}")
 
 
-def generate_certificates(openssl: str, directory: Path) -> Certificates:
-    """Create a throwaway CA, server certificate, and client certificate."""
+def generate_certificates(
+    openssl: str, directory: Path, *, server_san: str = "DNS:localhost,IP:127.0.0.1"
+) -> Certificates:
+    """Create a throwaway CA, server certificate, and client certificate.
+
+    ``server_san`` allows negative TLS checks to issue a certificate that is
+    valid for another name only. The default covers ``localhost`` and
+    ``127.0.0.1``.
+    """
 
     directory.mkdir(parents=True, exist_ok=True)
     ca_key = directory / "ca-key.pem"
@@ -193,9 +207,7 @@ def generate_certificates(openssl: str, directory: Path) -> Certificates:
     )
     server_ext = directory / "server.ext"
     server_ext.write_text(
-        "subjectAltName=DNS:localhost,IP:127.0.0.1\n"
-        "extendedKeyUsage=serverAuth\n"
-        "keyUsage=digitalSignature,keyEncipherment\n",
+        f"subjectAltName={server_san}\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n",
         encoding="ascii",
     )
     _run_openssl(
@@ -366,6 +378,8 @@ class CollectorInstance:
         case_dir: Path,
         certs: Certificates | None,
         wait_timeout: float,
+        http_port: int | None = None,
+        grpc_port: int | None = None,
     ) -> None:
         self.mode = mode
         self.security = security
@@ -374,8 +388,8 @@ class CollectorInstance:
         self.out_dir = case_dir / "out"
         self.certs = certs
         self.wait_timeout = wait_timeout
-        self.http_port = free_port()
-        self.grpc_port = free_port()
+        self.http_port = http_port if http_port is not None else free_port()
+        self.grpc_port = grpc_port if grpc_port is not None else free_port()
         self.name = f"openan-smoke-{mode}-{os.getpid()}-{secrets.token_hex(3)}"
 
     def start(self) -> None:
@@ -427,6 +441,251 @@ class CollectorInstance:
         if self.name in ACTIVE_CONTAINERS:
             subprocess.run(["docker", "rm", "-f", self.name], capture_output=True, text=True, timeout=60)
             ACTIVE_CONTAINERS.discard(self.name)
+
+
+# ---------------------------------------------------------------------------
+# Local authentication gateway and negative-check helpers
+# ---------------------------------------------------------------------------
+
+
+def bearer_token_matches(header_value: str | None, token: str) -> bool:
+    """Return ``True`` only for an exact ``Bearer <token>`` header value."""
+
+    if not header_value or not token:
+        return False
+    scheme, separator, value = header_value.partition(" ")
+    return scheme.lower() == "bearer" and bool(separator) and bool(value) and hmac.compare_digest(value, token)
+
+
+class _GatewayServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # TLS handshake failures are expected in negative checks; keep them quiet.
+        return
+
+
+class BearerAuthGateway:
+    """TLS-terminating HTTP proxy that authenticates OTLP/HTTP requests.
+
+    The cached core Collector image does not include the contrib
+    ``bearertokenauth`` extension. This gateway lets the smoke test exercise a
+    real authenticated OTLP/HTTP path against the core Collector: only requests
+    carrying both the expected ``Authorization: Bearer <token>`` header and the
+    expected custom header (``x-openan-api-key`` by default) are forwarded to
+    the Collector's plaintext OTLP/HTTP receiver. Requests with a missing or
+    wrong credential are rejected locally and never reach the Collector.
+
+    Production deployments should use the Collector's own authenticator
+    extension; see ``examples/collector-auth-tls-config.yaml``.
+    """
+
+    def __init__(
+        self,
+        *,
+        token: str,
+        api_key: str,
+        upstream_port: int,
+        certs: Certificates,
+        api_key_header: str = "x-openan-api-key",
+    ) -> None:
+        self.token = token
+        self.api_key = api_key
+        self.api_key_header = api_key_header
+        self.upstream_port = upstream_port
+        self.certs = certs
+        self._lock = threading.Lock()
+        self._requests: list[dict[str, Any]] = []
+        self._server: _GatewayServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port = 0
+
+    @property
+    def requests(self) -> list[dict[str, Any]]:
+        """Return a copy of the recorded ``{"path", "status"}`` gateway requests."""
+
+        with self._lock:
+            return [dict(entry) for entry in self._requests]
+
+    def start(self) -> int:
+        """Start serving on a random localhost port and return it."""
+
+        if self._server is not None:
+            raise SmokeError("authentication gateway is already running")
+        gateway = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def _reply(self, status: int, payload: bytes) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or "0")
+                body = self.rfile.read(length) if length else b""
+                status = 0
+                if not bearer_token_matches(self.headers.get("Authorization"), gateway.token):
+                    status = 401
+                elif not hmac.compare_digest(self.headers.get(gateway.api_key_header) or "", gateway.api_key):
+                    status = 403
+                if status:
+                    gateway._record(self.path, status)
+                    self._reply(status, b'{"error":"unauthorized"}')
+                    return
+                try:
+                    connection = http.client.HTTPConnection("127.0.0.1", gateway.upstream_port, timeout=15)
+                    try:
+                        headers = {
+                            key: value
+                            for key, value in self.headers.items()
+                            if key.lower() not in {"host", "authorization", gateway.api_key_header, "connection"}
+                        }
+                        connection.request("POST", self.path, body=body, headers=headers)
+                        response = connection.getresponse()
+                        payload = response.read()
+                        upstream_status = response.status
+                        response_headers = [
+                            (key, value)
+                            for key, value in response.getheaders()
+                            if key.lower() not in {"connection", "transfer-encoding", "content-length"}
+                        ]
+                    finally:
+                        connection.close()
+                except (OSError, http.client.HTTPException):
+                    gateway._record(self.path, 502)
+                    self._reply(502, b'{"error":"upstream unavailable"}')
+                    return
+                gateway._record(self.path, upstream_status)
+                self.send_response(upstream_status)
+                for key, value in response_headers:
+                    self.send_header(key, value)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        server = _GatewayServer(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(self.certs.server_cert), str(self.certs.server_key))
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        self._server = server
+        self.port = int(server.server_address[1])
+        self._thread = threading.Thread(
+            target=server.serve_forever,
+            kwargs={"poll_interval": 0.1},
+            name="openan-smoke-auth-gateway",
+            daemon=True,
+        )
+        self._thread.start()
+        return self.port
+
+    def _record(self, path: str, status: int) -> None:
+        with self._lock:
+            self._requests.append({"path": path, "status": status})
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    def __enter__(self) -> BearerAuthGateway:
+        self.start()
+        return self
+
+    def __exit__(self, *exc_info: Any) -> None:
+        self.stop()
+
+
+class HangingTcpServer:
+    """Accept TCP connections and never answer, to test a flush deadline."""
+
+    def __init__(self) -> None:
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(8)
+        self._socket.settimeout(0.2)
+        self.port = int(self._socket.getsockname()[1])
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._connections: list[socket.socket] = []
+        self._accepted = 0
+        self._thread = threading.Thread(target=self._accept_loop, name="openan-smoke-hanging-server", daemon=True)
+
+    def start(self) -> int:
+        self._thread.start()
+        return self.port
+
+    def _accept_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                connection, _ = self._socket.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with self._lock:
+                self._connections.append(connection)
+                self._accepted += 1
+
+    @property
+    def is_alive(self) -> bool:
+        return self._thread.is_alive()
+
+    @property
+    def accepted(self) -> int:
+        with self._lock:
+            return self._accepted
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._socket.close()
+        except OSError:
+            pass
+        with self._lock:
+            connections = list(self._connections)
+            self._connections.clear()
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                connection.close()
+            except OSError:
+                pass
+        if self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(timeout=5)
+
+
+def assert_no_collector_output(out_dir: Path, service_name: str) -> None:
+    """Assert no Collector output contains records for ``service_name``."""
+
+    extractors = (
+        ("traces.json", spans_from_otlp),
+        ("logs.json", logs_from_otlp),
+        ("metrics.json", metrics_from_otlp),
+    )
+    for filename, extractor in extractors:
+        path = out_dir / filename
+        if not path.exists():
+            continue
+        records = extractor(read_otlp_json(path))
+        unexpected = [record for record in records if record.resource.get("service.name") == service_name]
+        assert not unexpected, (
+            f"Collector unexpectedly received {len(unexpected)} {filename} record(s) for {service_name}"
+        )
 
 
 # ---------------------------------------------------------------------------

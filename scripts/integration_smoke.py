@@ -25,7 +25,11 @@ exporters:
 * ``collector``: starts a real Docker OpenTelemetry Collector with OTLP
   HTTP/protobuf and gRPC receivers for plaintext, server TLS, and mutual TLS,
   exports traces, metrics, and logs through the ``file`` exporter, and asserts
-  the received payloads.
+  the received payloads. It also runs negative TLS checks (untrusted CA,
+  hostname mismatch, missing client certificate, mismatched client
+  certificate/key), a flush-deadline check against a hanging TCP server, and an
+  authenticated OTLP/HTTP check through a local bearer/custom-header gateway in
+  front of the Collector.
 * ``a2a``: runs the official ``a2a-sdk`` HTTP server and client with
   ``create_a2a_plugin`` and asserts spans, streaming events, W3C
   ``traceparent`` propagation, and metrics. By default the telemetry stays in
@@ -42,24 +46,31 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import secrets
 import shutil
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 try:
     from integration_smoke_support import (
+        ALL_MODES,
+        AUTH_MODE,
         DEFAULT_FLUSH_TIMEOUT,
         DEFAULT_IMAGE,
         DEFAULT_WAIT,
         MODES,
         REPO_ROOT,
         SCOPE_NAME,
+        BearerAuthGateway,
         Certificates,
         CollectorInstance,
+        HangingTcpServer,
         SmokeError,
+        assert_no_collector_output,
         find_openssl,
         free_port,
         generate_certificates,
@@ -74,15 +85,20 @@ try:
     )
 except ImportError:  # pragma: no cover - when imported as scripts.integration_smoke
     from scripts.integration_smoke_support import (
+        ALL_MODES,
+        AUTH_MODE,
         DEFAULT_FLUSH_TIMEOUT,
         DEFAULT_IMAGE,
         DEFAULT_WAIT,
         MODES,
         REPO_ROOT,
         SCOPE_NAME,
+        BearerAuthGateway,
         Certificates,
         CollectorInstance,
+        HangingTcpServer,
         SmokeError,
+        assert_no_collector_output,
         find_openssl,
         free_port,
         generate_certificates,
@@ -108,31 +124,55 @@ def _ensure_repo_paths() -> None:
             sys.path.insert(0, str(path))
 
 
-def _emit_collector_signals(
+@dataclass(frozen=True)
+class EmissionResult:
+    """Outcome of one SDK export run, including export failure counters."""
+
+    flush_ok: bool
+    failures_before: dict[str, int]
+    failures_after: dict[str, int]
+    flush_seconds: float
+    elapsed: float
+
+    @property
+    def failure_delta(self) -> dict[str, int]:
+        return {key: self.failures_after.get(key, 0) - self.failures_before.get(key, 0) for key in self.failures_after}
+
+
+def _emit_signals(
     *,
     mode: str,
     service_name: str,
     endpoint: str,
     protocol: str,
-    certs: Certificates | None,
     flush_timeout: float,
-) -> None:
+    export_timeout: float = 5.0,
+    trusted_certificate: Path | None = None,
+    client_certificate: Path | None = None,
+    client_private_key: Path | None = None,
+    headers: dict[str, str] | None = None,
+    require_flush: bool = True,
+) -> EmissionResult:
+    """Export a workflow span, log, counter, and histogram and report flush state."""
+
     _ensure_repo_paths()
     from openan_observability_sdk import LogSeverity, ObservabilitySdk, SdkConfig, SignalKind
 
     options: dict[str, Any] = {}
-    if mode.startswith(("tls-", "mtls-")):
-        assert certs is not None
-        options["trusted_certificate"] = certs.ca_cert
-        if mode.startswith("mtls-"):
-            options["client_certificate"] = certs.client_cert
-            options["client_private_key"] = certs.client_key
+    if trusted_certificate is not None:
+        options["trusted_certificate"] = trusted_certificate
+    if client_certificate is not None:
+        options["client_certificate"] = client_certificate
+    if client_private_key is not None:
+        options["client_private_key"] = client_private_key
+    if headers is not None:
+        options["headers"] = headers
     config = SdkConfig(
         service_name=service_name,
         endpoint=endpoint,
         protocol=protocol,
         metric_interval=0.2,
-        export_timeout=5.0,
+        export_timeout=export_timeout,
         **options,
     )
     workflow_id = f"wf-{mode}"
@@ -153,7 +193,9 @@ def _emit_collector_signals(
         "workflow.status": "completed",
         "workflow.automated": True,
     }
+    started = time.monotonic()
     with ObservabilitySdk.start(config) as sdk:
+        before = dict(sdk.export_failure_counts())
         observe = sdk.observe()
         with observe.trace("workflow", SignalKind.INTERNAL, trace_attributes) as span:
             with span.make_current():
@@ -161,8 +203,33 @@ def _emit_collector_signals(
                 observe.metric("workflow.count", 1, metric_attributes, span=span)
                 observe.metric("task.duration", 0.25, {"task.type": "smoke"}, span=span)
                 span.ok()
-        if not sdk.flush(timeout=flush_timeout):
-            raise SmokeError(f"SDK flush failed or timed out for {mode}")
+        flush_started = time.monotonic()
+        flush_ok = sdk.flush(timeout=flush_timeout)
+        flush_seconds = time.monotonic() - flush_started
+    # Close can observe failures from export attempts still in flight when the
+    # flush deadline expired, so snapshot the counters after leaving the context.
+    after = dict(sdk.export_failure_counts())
+    result = EmissionResult(
+        flush_ok=flush_ok,
+        failures_before=before,
+        failures_after=after,
+        flush_seconds=flush_seconds,
+        elapsed=time.monotonic() - started,
+    )
+    if require_flush and not flush_ok:
+        raise SmokeError(
+            f"SDK flush failed or timed out for {mode} (flush {flush_seconds:.2f}s, failures {result.failure_delta})"
+        )
+    return result
+
+
+def _assert_export_failed(result: EmissionResult, label: str) -> None:
+    """Assert that a negative export run surfaced a failure through the SDK."""
+
+    if result.flush_ok:
+        raise SmokeError(f"{label}: expected SDK flush to report the failed export")
+    if not any(delta > 0 for delta in result.failure_delta.values()):
+        raise SmokeError(f"{label}: expected a new export failure, got {result.failure_delta}")
 
 
 def run_collector_mode(
@@ -190,13 +257,20 @@ def run_collector_mode(
     endpoint = f"{scheme}://127.0.0.1:{port}"
     collector.start()
     try:
-        _emit_collector_signals(
+        tls_options: dict[str, Any] = {}
+        if security != "plain":
+            assert certs is not None
+            tls_options["trusted_certificate"] = certs.ca_cert
+            if security == "mtls":
+                tls_options["client_certificate"] = certs.client_cert
+                tls_options["client_private_key"] = certs.client_key
+        _emit_signals(
             mode=mode,
             service_name=service_name,
             endpoint=endpoint,
             protocol=protocol,
-            certs=certs,
             flush_timeout=flush_timeout,
+            **tls_options,
         )
         return wait_until(
             lambda: validate_collector_outputs(collector.out_dir, mode, service_name),
@@ -213,21 +287,285 @@ def run_collector_mode(
         collector.stop()
 
 
+def run_auth_smoke(args: argparse.Namespace, root: Path, certs: Certificates) -> str:
+    """Verify bearer and custom-header authentication through a local TLS gateway."""
+
+    case_dir = root / AUTH_MODE
+    collector = CollectorInstance(
+        mode=AUTH_MODE,
+        security="plain",
+        image=args.image,
+        case_dir=case_dir,
+        certs=None,
+        wait_timeout=args.wait,
+    )
+    token = secrets.token_hex(16)
+    api_key = secrets.token_hex(16)
+    service_name = "openan-py-smoke-auth-http"
+    collector.start()
+    gateway = BearerAuthGateway(token=token, api_key=api_key, upstream_port=collector.http_port, certs=certs)
+    try:
+        gateway.start()
+        endpoint = f"https://localhost:{gateway.port}"
+        _emit_signals(
+            mode=AUTH_MODE,
+            service_name=service_name,
+            endpoint=endpoint,
+            protocol="http/protobuf",
+            trusted_certificate=certs.ca_cert,
+            headers={"Authorization": f"Bearer {token}", "x-openan-api-key": api_key},
+            flush_timeout=args.flush_timeout,
+        )
+        summary = wait_until(
+            lambda: validate_collector_outputs(collector.out_dir, AUTH_MODE, service_name),
+            timeout=args.wait,
+            description="Collector authenticated HTTP outputs",
+        )
+        negative_cases = (
+            ("auth-wrong-token", {"Authorization": "Bearer wrong-token", "x-openan-api-key": api_key}, 401),
+            ("auth-wrong-api-key", {"Authorization": f"Bearer {token}", "x-openan-api-key": "wrong-api-key"}, 403),
+        )
+        for label, headers, expected_status in negative_cases:
+            negative_service = f"openan-py-smoke-{label}"
+            result = _emit_signals(
+                mode=label,
+                service_name=negative_service,
+                endpoint=endpoint,
+                protocol="http/protobuf",
+                trusted_certificate=certs.ca_cert,
+                headers=headers,
+                flush_timeout=args.flush_timeout,
+                export_timeout=2.0,
+                require_flush=False,
+            )
+            _assert_export_failed(result, label)
+            time.sleep(0.3)
+            assert_no_collector_output(collector.out_dir, negative_service)
+            if not any(entry["status"] == expected_status for entry in gateway.requests):
+                raise SmokeError(
+                    f"{label}: gateway did not record HTTP {expected_status}; requests={gateway.requests!r}"
+                )
+        statuses = sorted({entry["status"] for entry in gateway.requests})
+        return (
+            f"{summary}; bearer + x-openan-api-key authenticated at the TLS gateway "
+            f"(HTTP statuses observed: {statuses})"
+        )
+    except SmokeError:
+        raise
+    except BaseException as error:
+        logs = collector.logs()
+        raise SmokeError(
+            f"Collector {AUTH_MODE} smoke failed: {error}\n--- Collector logs ({AUTH_MODE}) ---\n{logs[-4000:]}"
+        ) from error
+    finally:
+        gateway.stop()
+        collector.stop()
+
+
+def run_tls_negative_smoke(args: argparse.Namespace, root: Path, certs: Certificates) -> list[str]:
+    """Verify the SDK fails closed for bad TLS trust, hostname, and mTLS material."""
+
+    openssl = find_openssl(args.openssl)
+    wrong_ca = generate_certificates(openssl, root / "neg-wrong-ca")
+    hostname_certs = generate_certificates(openssl, root / "neg-hostname", server_san="DNS:localhost")
+    summaries: list[str] = []
+
+    def emit_negative(
+        label: str,
+        *,
+        endpoint: str,
+        protocol: str,
+        out_dir: Path,
+        trusted_certificate: Path | None = None,
+    ) -> None:
+        service = f"openan-py-smoke-{label}"
+        result = _emit_signals(
+            mode=label,
+            service_name=service,
+            endpoint=endpoint,
+            protocol=protocol,
+            trusted_certificate=trusted_certificate,
+            flush_timeout=args.flush_timeout,
+            export_timeout=3.0,
+            require_flush=False,
+        )
+        _assert_export_failed(result, label)
+        time.sleep(0.2)
+        assert_no_collector_output(out_dir, service)
+        summaries.append(
+            f"{label}: flush_ok={result.flush_ok}, flush={result.flush_seconds:.2f}s, failures={result.failure_delta}"
+        )
+
+    def endpoint_for(collector: CollectorInstance, protocol: str) -> str:
+        port = collector.grpc_port if protocol == "grpc" else collector.http_port
+        return f"https://127.0.0.1:{port}"
+
+    # 1. Untrusted CA: the Collector presents the real server certificate, but
+    #    the SDK trusts a different CA.
+    tls_collector = CollectorInstance(
+        mode="neg-tls",
+        security="tls",
+        image=args.image,
+        case_dir=root / "neg-tls",
+        certs=certs,
+        wait_timeout=args.wait,
+    )
+    tls_collector.start()
+    try:
+        for protocol, suffix in (("http/protobuf", "http"), ("grpc", "grpc")):
+            emit_negative(
+                f"neg-untrusted-ca-{suffix}",
+                endpoint=endpoint_for(tls_collector, protocol),
+                protocol=protocol,
+                out_dir=tls_collector.out_dir,
+                trusted_certificate=wrong_ca.ca_cert,
+            )
+    except SmokeError:
+        raise
+    except BaseException as error:
+        raise SmokeError(
+            f"negative TLS smoke failed: {error}\n--- Collector logs (neg-tls) ---\n{tls_collector.logs()[-4000:]}"
+        ) from error
+    finally:
+        tls_collector.stop()
+
+    # 2. Hostname mismatch: the server certificate only covers ``localhost``
+    #    while the SDK connects to 127.0.0.1.
+    hostname_collector = CollectorInstance(
+        mode="neg-hostname",
+        security="tls",
+        image=args.image,
+        case_dir=root / "neg-hostname",
+        certs=hostname_certs,
+        wait_timeout=args.wait,
+    )
+    hostname_collector.start()
+    try:
+        for protocol, suffix in (("http/protobuf", "http"), ("grpc", "grpc")):
+            emit_negative(
+                f"neg-hostname-{suffix}",
+                endpoint=endpoint_for(hostname_collector, protocol),
+                protocol=protocol,
+                out_dir=hostname_collector.out_dir,
+                trusted_certificate=hostname_certs.ca_cert,
+            )
+    except SmokeError:
+        raise
+    except BaseException as error:
+        raise SmokeError(
+            f"negative hostname smoke failed: {error}\n--- Collector logs (neg-hostname) ---\n"
+            f"{hostname_collector.logs()[-4000:]}"
+        ) from error
+    finally:
+        hostname_collector.stop()
+
+    # 3. mTLS: missing client certificate and a client certificate paired with
+    #    a different private key.
+    mtls_collector = CollectorInstance(
+        mode="neg-mtls",
+        security="mtls",
+        image=args.image,
+        case_dir=root / "neg-mtls",
+        certs=certs,
+        wait_timeout=args.wait,
+    )
+    mtls_collector.start()
+    try:
+        for protocol, suffix in (("http/protobuf", "http"), ("grpc", "grpc")):
+            emit_negative(
+                f"neg-mtls-missing-client-{suffix}",
+                endpoint=endpoint_for(mtls_collector, protocol),
+                protocol=protocol,
+                out_dir=mtls_collector.out_dir,
+                trusted_certificate=certs.ca_cert,
+            )
+        mismatch_label = "neg-mtls-mismatched-key"
+        try:
+            _emit_signals(
+                mode=mismatch_label,
+                service_name=f"openan-py-smoke-{mismatch_label}",
+                endpoint=endpoint_for(mtls_collector, "http/protobuf"),
+                protocol="http/protobuf",
+                trusted_certificate=certs.ca_cert,
+                client_certificate=certs.client_cert,
+                client_private_key=wrong_ca.client_key,
+                flush_timeout=args.flush_timeout,
+                require_flush=False,
+            )
+        except ValueError as error:
+            if "Invalid OTLP client certificate or private key" not in str(error):
+                raise
+            summaries.append(f"{mismatch_label}: rejected before export ({error})")
+        else:
+            raise SmokeError(f"{mismatch_label}: mismatched client certificate/key was not rejected")
+    except SmokeError:
+        raise
+    except BaseException as error:
+        raise SmokeError(
+            f"negative mTLS smoke failed: {error}\n--- Collector logs (neg-mtls) ---\n{mtls_collector.logs()[-4000:]}"
+        ) from error
+    finally:
+        mtls_collector.stop()
+
+    return summaries
+
+
+def run_flush_deadline_smoke(args: argparse.Namespace) -> str:
+    """Verify flush honours its deadline against an unresponsive endpoint."""
+
+    hanging = HangingTcpServer()
+    hanging.start()
+    export_timeout = 5.0
+    flush_timeout = 2.0
+    try:
+        result = _emit_signals(
+            mode="flush-deadline",
+            service_name="openan-py-smoke-flush-deadline",
+            endpoint=f"http://127.0.0.1:{hanging.port}",
+            protocol="http/protobuf",
+            flush_timeout=flush_timeout,
+            export_timeout=export_timeout,
+            require_flush=False,
+        )
+        if result.flush_ok:
+            raise SmokeError("flush-deadline: SDK flush unexpectedly succeeded against a hanging endpoint")
+        if result.flush_seconds >= export_timeout:
+            raise SmokeError(
+                f"flush-deadline: flush took {result.flush_seconds:.2f}s, "
+                f"not shorter than export_timeout {export_timeout:.2f}s"
+            )
+        if hanging.accepted < 1:
+            raise SmokeError("flush-deadline: hanging server did not accept any connection")
+        return (
+            f"flush returned False after {result.flush_seconds:.2f}s (export_timeout {export_timeout:.2f}s, "
+            f"total {result.elapsed:.2f}s, connections accepted={hanging.accepted}, failures={result.failure_delta})"
+        )
+    finally:
+        hanging.close()
+
+
 def run_collector_smoke(args: argparse.Namespace, root: Path) -> list[str]:
     if shutil.which("docker") is None:
         raise SmokeError("docker CLI was not found on PATH. Install Docker Desktop/Engine and retry.")
     modes = [mode.strip() for mode in args.modes.split(",") if mode.strip()]
     if not modes:
         raise SmokeError("--modes must list at least one mode")
-    unknown = [mode for mode in modes if mode not in MODES]
+    unknown = [mode for mode in modes if mode not in ALL_MODES]
     if unknown:
-        raise SmokeError(f"unknown mode(s): {', '.join(unknown)}; expected one of {', '.join(MODES)}")
+        raise SmokeError(f"unknown mode(s): {', '.join(unknown)}; expected one of {', '.join(ALL_MODES)}")
     certs: Certificates | None = None
-    if any(MODES[mode][1] != "plain" for mode in modes):
+    needs_certs = AUTH_MODE in modes or any(mode in MODES and MODES[mode][1] != "plain" for mode in modes)
+    if needs_certs:
         openssl = find_openssl(args.openssl)
         certs = generate_certificates(openssl, root / "certs")
     summaries: list[str] = []
     for mode in modes:
+        if mode == AUTH_MODE:
+            assert certs is not None
+            summary = run_auth_smoke(args, root, certs)
+            print(f"[PASS] collector {AUTH_MODE}: {summary}")
+            summaries.append(summary)
+            continue
         summary = run_collector_mode(
             mode=mode,
             image=args.image,
@@ -238,6 +576,13 @@ def run_collector_smoke(args: argparse.Namespace, root: Path) -> list[str]:
         )
         print(f"[PASS] collector {mode}: {summary}")
         summaries.append(summary)
+    if certs is not None:
+        for summary in run_tls_negative_smoke(args, root, certs):
+            print(f"[PASS] collector negative TLS: {summary}")
+            summaries.append(summary)
+    summary = run_flush_deadline_smoke(args)
+    print(f"[PASS] collector flush-deadline: {summary}")
+    summaries.append(summary)
     return summaries
 
 
@@ -480,11 +825,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     collector = subparsers.add_parser(
-        "collector", help="Run OTLP Collector smoke tests (plaintext, TLS, mTLS; HTTP and gRPC)"
+        "collector",
+        help="Run OTLP Collector smoke tests (plaintext, TLS, mTLS, auth; HTTP and gRPC; negative checks)",
     )
     _add_common_arguments(collector)
     collector.add_argument(
-        "--modes", default=",".join(MODES), help=f"Comma-separated modes (default: all of {', '.join(MODES)})"
+        "--modes",
+        default=",".join(ALL_MODES),
+        help=(
+            f"Comma-separated modes (default: all of {', '.join(ALL_MODES)}). "
+            "Negative TLS/mTLS checks run when certificates are generated; the flush-deadline check always runs."
+        ),
     )
     a2a = subparsers.add_parser("a2a", help="Run the real A2A HTTP server/client transport smoke test")
     _add_common_arguments(a2a)
@@ -492,11 +843,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--collector", action="store_true", help="Also export the A2A telemetry to a real Docker Collector"
     )
     all_tests = subparsers.add_parser(
-        "all", help="Run every Collector mode and the A2A smoke test against a real Collector"
+        "all",
+        help="Run every Collector mode (including authenticated HTTP and negative checks) and the A2A smoke test",
     )
     _add_common_arguments(all_tests)
     all_tests.add_argument(
-        "--modes", default=",".join(MODES), help=f"Comma-separated Collector modes (default: all of {', '.join(MODES)})"
+        "--modes",
+        default=",".join(ALL_MODES),
+        help=f"Comma-separated Collector modes (default: all of {', '.join(ALL_MODES)})",
     )
     return parser
 

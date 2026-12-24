@@ -19,12 +19,19 @@
 
 from __future__ import annotations
 
+import http.server
 import importlib.util
 import json
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -248,6 +255,11 @@ class CollectorConfigTests(unittest.TestCase):
         )
         self.assertEqual({protocol for protocol, _ in support.MODES.values()}, {"http/protobuf", "grpc"})
         self.assertEqual({security for _, security in support.MODES.values()}, {"plain", "tls", "mtls"})
+
+    def test_all_modes_adds_authenticated_http_mode(self) -> None:
+        self.assertEqual(support.AUTH_MODE, "auth-http")
+        self.assertNotIn(support.AUTH_MODE, support.MODES)
+        self.assertEqual(set(support.ALL_MODES), set(support.MODES) | {support.AUTH_MODE})
 
 
 class OtlpParsingTests(unittest.TestCase):
@@ -475,6 +487,161 @@ class EnvironmentTests(unittest.TestCase):
             )
             self.assertEqual(client.returncode, 0, client.stderr)
             self.assertIn("TLS Web Client Authentication", client.stdout)
+
+
+class _UpstreamHandler(http.server.BaseHTTPRequestHandler):
+    """Minimal upstream for the authentication-gateway test."""
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length") or "0")
+        body = self.rfile.read(length) if length else b""
+        self.server.requests.append(  # type: ignore[attr-defined]
+            {
+                "path": self.path,
+                "body": body,
+                "headers": {key.lower(): value for key, value in self.headers.items()},
+            }
+        )
+        payload = b'{"ok":true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def _post(url: str, *, headers: dict[str, str], body: bytes, cafile: Path) -> tuple[int, bytes]:
+    context = ssl.create_default_context(cafile=str(cafile))
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, context=context, timeout=10) as response:
+            return int(response.status), response.read()
+    except urllib.error.HTTPError as error:
+        try:
+            return int(error.code), error.read()
+        finally:
+            error.close()
+
+
+class AuthGatewayTests(unittest.TestCase):
+    def test_bearer_token_matches(self) -> None:
+        self.assertTrue(support.bearer_token_matches("Bearer secret", "secret"))
+        self.assertTrue(support.bearer_token_matches("bearer secret", "secret"))
+        self.assertFalse(support.bearer_token_matches("Bearer other", "secret"))
+        self.assertFalse(support.bearer_token_matches("Basic secret", "secret"))
+        self.assertFalse(support.bearer_token_matches("Bearer ", "secret"))
+        self.assertFalse(support.bearer_token_matches(None, "secret"))
+        self.assertFalse(support.bearer_token_matches("Bearer secret", ""))
+
+    def test_gateway_enforces_bearer_and_custom_header(self) -> None:
+        try:
+            openssl = support.find_openssl()
+        except support.SmokeError:
+            self.skipTest("OpenSSL is not available in this environment")
+        with tempfile.TemporaryDirectory() as tmp:
+            certs = support.generate_certificates(openssl, Path(tmp) / "certs")
+            upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _UpstreamHandler)
+            upstream.requests = []  # type: ignore[attr-defined]
+            upstream_thread = threading.Thread(
+                target=upstream.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+            )
+            upstream_thread.start()
+            gateway = support.BearerAuthGateway(
+                token="secret-token",
+                api_key="secret-key",
+                upstream_port=int(upstream.server_address[1]),
+                certs=certs,
+            )
+            try:
+                port = gateway.start()
+                url = f"https://127.0.0.1:{port}/v1/traces"
+                body = b'{"resourceSpans":[]}'
+                status, payload = _post(
+                    url,
+                    headers={
+                        "Authorization": "Bearer secret-token",
+                        "x-openan-api-key": "secret-key",
+                        "Content-Type": "application/json",
+                    },
+                    body=body,
+                    cafile=certs.ca_cert,
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(payload, b'{"ok":true}')
+                self.assertEqual(len(upstream.requests), 1)  # type: ignore[attr-defined]
+                forwarded = upstream.requests[0]  # type: ignore[attr-defined]
+                self.assertEqual(forwarded["path"], "/v1/traces")
+                self.assertEqual(forwarded["body"], body)
+                self.assertNotIn("authorization", forwarded["headers"])
+                self.assertNotIn("x-openan-api-key", forwarded["headers"])
+                for headers, expected in (
+                    ({"Authorization": "Bearer wrong-token", "x-openan-api-key": "secret-key"}, 401),
+                    ({"Authorization": "Bearer secret-token", "x-openan-api-key": "wrong-key"}, 403),
+                    ({"Authorization": "Bearer secret-token"}, 403),
+                ):
+                    status, _ = _post(
+                        url,
+                        headers={**headers, "Content-Type": "application/json"},
+                        body=body,
+                        cafile=certs.ca_cert,
+                    )
+                    self.assertEqual(status, expected)
+                self.assertEqual(len(upstream.requests), 1)  # type: ignore[attr-defined]
+                self.assertEqual([entry["status"] for entry in gateway.requests], [200, 401, 403, 403])
+            finally:
+                gateway.stop()
+                upstream.shutdown()
+                upstream.server_close()
+                upstream_thread.join(timeout=5)
+
+
+class HangingServerTests(unittest.TestCase):
+    def test_accepts_connections_without_responding(self) -> None:
+        hanging = support.HangingTcpServer()
+        hanging.start()
+        try:
+            with socket.create_connection(("127.0.0.1", hanging.port), timeout=5):
+                pass
+            deadline = time.monotonic() + 3
+            while hanging.accepted < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertGreaterEqual(hanging.accepted, 1)
+            self.assertTrue(hanging.is_alive)
+        finally:
+            hanging.close()
+        self.assertFalse(hanging.is_alive)
+
+
+class NegativeCheckHelperTests(unittest.TestCase):
+    def test_assert_no_collector_output_detects_unexpected_service(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            _write_collector_outputs(directory)
+            support.assert_no_collector_output(directory, "some-other-service")
+            with self.assertRaisesRegex(AssertionError, "unexpectedly received"):
+                support.assert_no_collector_output(directory, SERVICE)
+
+    def test_generate_certificates_honours_custom_san(self) -> None:
+        try:
+            openssl = support.find_openssl()
+        except support.SmokeError:
+            self.skipTest("OpenSSL is not available in this environment")
+        with tempfile.TemporaryDirectory() as tmp:
+            certs = support.generate_certificates(openssl, Path(tmp) / "certs", server_san="DNS:localhost")
+            result = subprocess.run(
+                [openssl, "x509", "-in", str(certs.server_cert), "-noout", "-text"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("DNS:localhost", result.stdout)
+            self.assertNotIn("IP Address:127.0.0.1", result.stdout)
 
 
 if __name__ == "__main__":
