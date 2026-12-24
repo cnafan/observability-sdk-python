@@ -127,7 +127,7 @@ The self-contained unittest suite uses in-memory OpenTelemetry exporters and fak
 git diff --check
 ```
 
-The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, the standard-library logging handler (marker filtering, attribute extraction, severity mapping, trace context selection, and failure isolation), config resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate. The tests do not establish end-to-end delivery to a real Collector or backend; see [operations](operations.md) for that verification boundary.
+The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, config resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate. The tests do not establish end-to-end delivery to a real Collector or backend; see [operations](operations.md) for that verification boundary.
 
 ## 8. Commits and pull requests
 

@@ -254,7 +254,7 @@ Run the self-contained test suite and lint check (no Collector or network access
 git diff --check
 ```
 
-The self-contained unittest suite covers YAML loading and Java parity, signal names, traces and extension rules, metrics and dimensions, logs and redaction, the standard-library logging handler (marker filtering, attribute extraction, severity mapping, trace context selection, and failure isolation), configuration resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate.
+The complete code branch's self-contained unittest suite contains 99 tests. This docs-only branch does not contain the source or tests; run the commands after merging with the code branch. The suite covers YAML loading and Java parity, signal names, traces and extension rules, metrics and dimensions, logs and redaction, configuration resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate.
 
 Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference, signal catalog, and development guide. The Python package ports only the Java core module; Java-specific adapters are out of scope.
 
