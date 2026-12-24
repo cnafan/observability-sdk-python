@@ -111,7 +111,7 @@ with ObservabilitySdk.start() as sdk:
 
 ## `OpenanLoggingHandler`（标准库 logging）
 
-`OpenanLoggingHandler(observe, *, event_name, marker=None, general=False, attributes=None)` 是 `logging.Handler`，通过传入的 `Observability` 门面导出 Python 日志记录；它对应 Java Log4j2 Appender，不新增运行时依赖。`observe` 必须是 `Observability`；`event_name` 必须为非空白字符串；`marker` 为 `None` 或非空白字符串；`attributes` 为 `None` 或映射。构造时非法参数抛出 `TypeError` 或 `ValueError`。`emit` 期间的导出失败交由 `Handler.handleError` 处理（遵循 `logging.raiseExceptions`），不会向日志调用抛出异常。模块导出常量 `OPENAN_MARKER_ATTRIBUTE`（值为 `"openan_marker"`）作为 marker 的 `extra` 键。
+`OpenanLoggingHandler(observe, *, event_name, marker=None, general=False, attributes=None)` 是 `logging.Handler`，通过传入的 `Observability` 门面导出 Python 日志记录；它对应 Java Log4j2 Appender，不新增运行时依赖。`observe` 必须是 `Observability`；`event_name` 必须为非空白字符串；`marker` 为 `None` 或非空白字符串；`attributes` 为 `None` 或映射。构造时非法参数抛出 `TypeError` 或 `ValueError`。`emit` 期间的导出失败交由 `Handler.handleError` 处理（遵循 `logging.raiseExceptions`），不会向日志调用抛出异常。模块导出常量 `OPENAN_MARKER_ATTRIBUTE`（值为 `"openan_marker"`）作为 marker 的 `extra` 键。可运行示例见 [`examples/logging_handler.py`](../../examples/logging_handler.py)，演示结构化与通用模式以及通过 `traceId`/`spanId` 关联 trace。
 
 - **marker opt-in：** 设置 `marker` 时，仅当记录的 `extra` 中 `openan_marker` 等于该 marker，或其值为包含该 marker 的 list/tuple/set/frozenset 时才导出。`marker=None` 时导出到达 handler 的每条记录。marker 字段永不作为属性导出。
 - **属性：** 先复制静态 `attributes` 映射；`LogRecord` 的非标准字段（`record.__dict__` 中非标准 `LogRecord` 属性、也非 Formatter 添加的 `message`/`asctime` 的条目）覆盖同名键。支持带点名称。标准字段（`msg`、`args`、`levelname`、`name`、`pathname`、`lineno`、`exc_info`、`exc_text`、`stack_info`、`created`、`message`、`asctime` 以及其他标准 `LogRecord` 属性）和 `openan_marker` 永不导出。属性值必须被 SDK 接受（字符串、布尔值、signed 64-bit 整数、有限浮点数或字符串数组）；SDK 拒绝的记录会被 handler 吞掉而不抛异常。

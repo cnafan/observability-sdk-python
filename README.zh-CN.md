@@ -197,6 +197,8 @@ with ObservabilitySdk.start() as sdk:
         sdk.flush()
 ```
 
+可运行示例见 [`examples/logging_handler.py`](examples/logging_handler.py)，演示结构化与通用模式、marker 过滤，以及通过 `traceId`/`spanId` 关联 trace。
+
 - `event_name` 必填。`general=False`（默认）通过 `observe.log(event_name, ...)` 导出结构化 Log，属性必须满足该事件随包发布的定义（例如 `message` 需要 `extension.name` 与 `task.type`，消息属性会以 `gen_ai.agent.a2at.*` 名称导出）。`general=True` 通过 `observe.log_record(...)` 导出通用 Log，携带 `event_name`、以记录创建时间作为时间戳，并以 `exc_info[1]` 作为异常（因此只导出 `exception.type`/`exception.message`，不导出堆栈）。
 - `marker=None` 时导出到达 handler 的每条记录，此时挂载 handler 本身即 opt-in。设置 marker 字符串后，仅当 `extra={"openan_marker": ...}`（`OPENAN_MARKER_ATTRIBUTE`）等于该 marker，或其值为包含该 marker 的 list/tuple/set/frozenset 时才导出。marker 本身不会进入 Log 属性。
 - LogRecord 的自定义字段（`record.__dict__` 中非标准字段，包括 `task.object` 这类带点名称）作为属性；静态 `attributes` 先合并，记录字段覆盖同名键。标准字段（`msg`、`args`、`levelname`、`name`、`pathname`、`lineno`、`exc_info`、`exc_text`、`stack_info`、`created`、`message`、`asctime` 以及其他标准 `LogRecord` 属性）和 `openan_marker` 永不导出。
