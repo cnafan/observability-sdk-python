@@ -119,7 +119,7 @@ The current A2A-T, agent, and workflow definition versions are all `1.0.0`. The 
 
 ## 7. Tests and verification
 
-The self-contained unittest suite contains 115 tests and uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. From the repository root:
+The self-contained unittest suite contains 116 tests and uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. From the repository root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v

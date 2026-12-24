@@ -250,7 +250,7 @@ python -m pip install -e .
 git diff --check
 ```
 
-自包含 unittest 套件包含 115 个测试。测试覆盖 YAML 加载与 Java parity、信号名称、Trace 与扩展规则、Metric 与维度、Log 与脱敏、标准库 logging handler（marker 过滤、属性提取、级别映射、Trace 上下文选择与故障隔离）、配置解析与诊断、PEM/DER 证书及临时文件清理、真实 OTLP HTTP Exporter 路径与 Header、flush 硬超时、Exporter 更新与关闭竞态、实例标识、Trace 传播（包括 wrap 辅助方法）、流取消以及 `set_enabled` 运行时开关。
+自包含 unittest 套件包含 116 个测试。测试覆盖 YAML 加载与 Java parity、信号名称、Trace 与扩展规则、Metric 与维度、Log 与脱敏、标准库 logging handler（marker 过滤、属性提取、级别映射、Trace 上下文选择与故障隔离）、配置解析与诊断、PEM/DER 证书及临时文件清理、真实 OTLP HTTP Exporter 路径与 Header、flush 硬超时、Exporter 更新与关闭竞态、实例标识、Trace 传播（包括 wrap 辅助方法）、流取消以及 `set_enabled` 运行时开关。
 
 Commit 使用 Conventional Commits 格式，并包含 DCO sign-off。更新信号定义时，需要递增对应 YAML 版本，并同步更新中英文 API 参考、信号目录和开发指南。Python 包仅移植 Java 核心模块，Java 专用适配器不在范围内。
 

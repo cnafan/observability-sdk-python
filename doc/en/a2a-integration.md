@@ -286,7 +286,7 @@ This adapter adds traces and metrics only; it does not ship its own log bridge. 
 - Do not register a second official `OpenTelemetryPlugin` or enable legacy A2A tracing alongside the composed manager. The official plugin disables legacy tracing when it is constructed.
 - The mapping intentionally omits message text, artifact content, push-notification URLs and tokens, and authentication headers. Application callbacks receive raw protocol request and response payloads and are responsible for handling them appropriately.
 
-The adapter code branch contains 52 tests under `a2a/tests`; its core suite contains 99 tests. The adapter tests use the installed `a2a-sdk` 1.4.1 plugins and proto types with in-memory OpenTelemetry exporters. Those suites are not present on this documentation-only branch, so they were not run here. After merging with the code branch, run them with:
+The adapter suite contains 52 tests under `a2a/tests`; the core suite contains 116 tests. The adapter tests use the installed `a2a-sdk` 1.4.1 plugins and proto types with in-memory OpenTelemetry exporters. Run them with:
 
 ```powershell
 $env:PYTHONPATH = 'a2a/src'
