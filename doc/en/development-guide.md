@@ -35,7 +35,7 @@ The package uses OpenTelemetry Python for signal APIs and OTLP exporters. It sup
 | `src/openan_observability_sdk/config/` | Packaged A2A-T, workflow, and agent definitions |
 | `tests/` | Self-contained unittest suite using in-memory exporters, mocked exporter wiring, and a loopback OTLP/HTTP server |
 | `a2a/` | Optional adapter built on the official experimental A2A plugin, with its own tests |
-| `examples/` | Runnable workflow/agent and HTTP propagation examples, plus a minimal local Collector configuration |
+| `examples/` | Runnable workflow/agent, HTTP and trace-context propagation, and logging examples, plus a minimal local Collector configuration |
 | `doc/` | English and Chinese API, development, configuration, signal catalog, OTel mapping, operations, and durable-task documentation |
 
 The supported public API is exported from `openan_observability_sdk`. Names beginning with an underscore are implementation details. This package ports the Java core SDK module and provides the standard-library `OpenanLoggingHandler` in place of the Java Log4j2 appender; the Java-only A2A adapter (`observability-sdk-a2a-java`) is intentionally not ported. Python has no Java `Executor` interface: use `concurrent.futures.Executor` with `TraceContextPropagation.wrap_executor()`. The optional `a2a/` package is a separate adapter built on the official A2A OpenTelemetry plugin. The package does not provide durable task storage.
@@ -138,6 +138,8 @@ $env:PYTHONPATH = "$PWD\a2a\src"
 ```
 
 The tests do not establish end-to-end delivery to a real Collector or backend, and they do not perform real gRPC or TLS handshakes. See [integration coverage](integration-coverage.md) for the exact boundary and [operations](operations.md) for deployment verification.
+
+The runnable examples under `examples/` complement the tests. [examples/logging_handler.py](../../examples/logging_handler.py) attaches a handler directly, [examples/dictconfig_logging.py](../../examples/dictconfig_logging.py) configures handlers through `logging.config.dictConfig`, and [examples/uvicorn_logging.py](../../examples/uvicorn_logging.py) configures uvicorn and application loggers before starting the server with `log_config=None` (it requires the optional `uvicorn` package). [examples/trace_context.py](../../examples/trace_context.py) and [examples/task_t_http.py](../../examples/task_t_http.py) show trace propagation across a boundary. The examples export to the configured OTLP endpoint; detach and close OpenAN handlers before flushing the SDK, as the examples do on shutdown.
 
 ## 8. Commits and pull requests
 

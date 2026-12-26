@@ -166,6 +166,8 @@ with ObservabilitySdk.start() as sdk:
 
 `TaskTraceContext.from_headers(mapping)` 只接受 `traceparent`/`tracestate`，忽略其他字段，校验 SpanContext；无有效上下文时返回 `None`。`saved.headers` 为只读映射。
 
+可运行的传播示例：[`examples/trace_context.py`](examples/trace_context.py) 在 Client Span 上注入 W3C Header，再从提取的上下文创建 Server Span。真实 HTTP 请求中的传播见 [`examples/task_t_http.py`](examples/task_t_http.py)。
+
 ## 标准库 logging handler
 
 `OpenanLoggingHandler` 是标准 `logging.Handler`，通过 SDK 导出 Python 日志记录；它不新增运行时依赖，语义对应 Java Log4j2 Appender。可将其挂在专用 logger 上；若希望所有日志都参与筛选，也可挂在 root logger 上。设置 `marker` 时，只有显式 opt-in 的记录会被导出：
@@ -198,6 +200,8 @@ with ObservabilitySdk.start() as sdk:
 ```
 
 可运行示例见 [`examples/logging_handler.py`](examples/logging_handler.py)，演示结构化与通用模式、marker 过滤，以及通过 `traceId`/`spanId` 关联 trace。
+
+框架接入示例：[`examples/dictconfig_logging.py`](examples/dictconfig_logging.py) 通过 `logging.config.dictConfig` 配置 handler，[`examples/uvicorn_logging.py`](examples/uvicorn_logging.py) 在启动服务器前配置 uvicorn 与应用 logger，并以 `log_config=None` 保留该配置（需要可选安装的 `uvicorn` 包）。两者都会在 flush SDK 前摘除并关闭 OpenAN handler。
 
 - `event_name` 必填。`general=False`（默认）通过 `observe.log(event_name, ...)` 导出结构化 Log，属性必须满足该事件随包发布的定义（例如 `message` 需要 `extension.name` 与 `task.type`，消息属性会以 `gen_ai.agent.a2at.*` 名称导出）。`general=True` 通过 `observe.log_record(...)` 导出通用 Log，携带 `event_name`、以记录创建时间作为时间戳，并以 `exc_info[1]` 作为异常（因此只导出 `exception.type`/`exception.message`，不导出堆栈）。
 - `marker=None` 时导出到达 handler 的每条记录，此时挂载 handler 本身即 opt-in。设置 marker 字符串后，仅当 `extra={"openan_marker": ...}`（`OPENAN_MARKER_ATTRIBUTE`）等于该 marker，或其值为包含该 marker 的 list/tuple/set/frozenset 时才导出。marker 本身不会进入 Log 属性。

@@ -168,6 +168,8 @@ with ObservabilitySdk.start() as sdk:
 
 `TaskTraceContext.from_headers(mapping)` ignores every field except `traceparent`/`tracestate`, validates the span context, and returns `None` when no valid context exists. `saved.headers` is a read-only mapping.
 
+Runnable propagation example: [`examples/trace_context.py`](examples/trace_context.py) injects W3C headers on a client span, then starts a server span from an extracted context. See [`examples/task_t_http.py`](examples/task_t_http.py) for propagation over a real HTTP request.
+
 ## Standard-library logging handler
 
 `OpenanLoggingHandler` is a standard `logging.Handler` that exports Python log records through the SDK; it adds no runtime dependency and mirrors the Java Log4j2 appender. Attach it to a dedicated logger, or to the root logger when every record should be considered. With `marker` set, only opted-in records are exported:
@@ -200,6 +202,8 @@ with ObservabilitySdk.start() as sdk:
 ```
 
 Runnable example: [`examples/logging_handler.py`](examples/logging_handler.py) shows structured and general handlers, marker filtering, and trace correlation through `traceId`/`spanId` extras.
+
+Framework recipes: [`examples/dictconfig_logging.py`](examples/dictconfig_logging.py) configures handlers through `logging.config.dictConfig`, and [`examples/uvicorn_logging.py`](examples/uvicorn_logging.py) configures uvicorn and an application logger before starting the server with `log_config=None` (it requires the optional `uvicorn` package). Both detach and close the OpenAN handlers before flushing the SDK.
 
 - `event_name` is required. `general=False` (the default) emits a structured log through `observe.log(event_name, ...)`; its attributes must satisfy the bundled definition for that event (for example, `message` requires `extension.name` and `task.type`, and message attributes are exported under `gen_ai.agent.a2at.*`). `general=True` emits a general log through `observe.log_record(...)` with `event_name`, the record creation time as the timestamp, and `exc_info[1]` as the exception (so only `exception.type`/`exception.message` are exported, never a traceback).
 - `marker=None` exports every record that reaches the handler; attaching the handler is then the opt-in. With a marker string, a record is exported only when `extra={"openan_marker": ...}` (`OPENAN_MARKER_ATTRIBUTE`) equals the marker or is a list/tuple/set/frozenset containing it. The marker never becomes a log attribute.
