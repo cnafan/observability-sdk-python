@@ -35,6 +35,7 @@ from test_certificates import CERTIFICATE_PEM, PRIVATE_KEY_PEM
 
 from openan_observability_sdk.config import SdkConfig
 from openan_observability_sdk.sdk import (
+    _DEFAULT_BATCH_TIMEOUT_MILLIS,
     _NO_EXPORT_DEADLINE_SECONDS,
     _build_exporters,
 )
@@ -202,7 +203,7 @@ class ExporterWiringTest(unittest.TestCase):
         for mock in (mocks.grpc_span, mocks.grpc_metric, mocks.grpc_log):
             self.assertIs(credentials, mock.call_args.kwargs["credentials"])
 
-    def test_zero_export_timeout_uses_one_year_exporter_deadline(self) -> None:
+    def test_zero_export_timeout_caps_batches_and_keeps_metric_one_year_deadline(self) -> None:
         config = self._resolved(
             protocol="http/protobuf",
             endpoint="http://collector.example:4318",
@@ -213,10 +214,15 @@ class ExporterWiringTest(unittest.TestCase):
         with _patched_exporters() as mocks:
             _build_exporters(config)
 
-        for mock in (mocks.http_span, mocks.http_metric, mocks.http_log):
+        for mock in (mocks.http_span, mocks.http_log):
             self.assertEqual(
-                _NO_EXPORT_DEADLINE_SECONDS, mock.call_args.kwargs["timeout"]
+                _DEFAULT_BATCH_TIMEOUT_MILLIS / 1000.0,
+                mock.call_args.kwargs["timeout"],
             )
+        self.assertEqual(
+            _NO_EXPORT_DEADLINE_SECONDS,
+            mocks.http_metric.call_args.kwargs["timeout"],
+        )
 
     def test_partial_build_failure_shuts_down_already_created_exporters(self) -> None:
         config = self._resolved(
