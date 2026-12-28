@@ -275,18 +275,18 @@ The environment variable is read when the official plugin is constructed, so set
 | Java A2A enrichers | Reuse the official plugin's base span and add OpenAN protocol attributes, `-event`/`-end` children, and client metrics. Enrichment does not create its own base span. |
 | `ObservedHttpHandler` | No separate Python wrapper. The official plugin covers the `DefaultRequestHandlerV2` path uniformly, including HTTP and gRPC transport server spans. |
 
-There is no Python equivalent of the Java Log4j2 log bridge in this adapter; it adds traces and metrics only.
+This adapter adds traces and metrics only; it does not ship its own log bridge. Applications that also want Python application logs exported can attach the core SDK's `OpenanLoggingHandler` to their standard-library logger (see the [API reference](api-reference.md#openanlogginghandler-standard-library-logging)).
 
 ## Limitations and verification
 
 - The official plugin is experimental. Upgrade `a2a-sdk` only within the pinned range and re-verify integration behavior; future releases may change the plugin API or its attributes.
 - Enrichment identifies the official main span through the public `a2a.method.name` attribute and the recording span's kind. If the official plugin renames or stops writing that attribute, enrichment silently no-ops; the protocol call still succeeds through the official plugin.
 - Only calls that pass through the official plugin's hook path are enriched. Custom handlers or transports that bypass the officially registered plugin are not automatically observed, and the adapter does not patch arbitrary A2A code.
-- The adapter requires core `openan-observability-sdk>=1.0.0,<2` and uses its A2A span helpers and signal definitions. The core package version is aligned to 1.0.0 on this branch.
+- The adapter requires core `openan-observability-sdk>=1.0.0,<2` and uses its A2A span helpers and signal definitions. The core package version is aligned to 1.0.0, and the adapter sources and tests live under `a2a/`.
 - Do not register a second official `OpenTelemetryPlugin` or enable legacy A2A tracing alongside the composed manager. The official plugin disables legacy tracing when it is constructed.
 - The mapping intentionally omits message text, artifact content, push-notification URLs and tokens, and authentication headers. Application callbacks receive raw protocol request and response payloads and are responsible for handling them appropriately.
 
-The repository's core suite contains 143 tests, and `a2a/tests` contains 52 adapter tests at this branch. The adapter tests run in-process with the installed `a2a-sdk` 1.4.1 plugins and proto types, in-memory OpenTelemetry exporters, and a fake client transport; they do not start a network server or call an external A2A peer. With the adapter, its test dependencies, and the core SDK installed, run them with:
+The adapter suite lives under `a2a/tests`; the core suite runs with `python -m unittest discover -s tests`. The adapter tests run in-process with the installed `a2a-sdk` 1.4.1 plugins and proto types, in-memory OpenTelemetry exporters, and a fake client transport; they do not start a network server or call an external A2A peer. With the adapter, its test dependencies, and the core SDK installed, run them with:
 
 ```powershell
 $env:PYTHONPATH = 'a2a/src'
