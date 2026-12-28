@@ -128,16 +128,16 @@ The core suite is self-contained: it needs no Collector, external network access
 git diff --check
 ```
 
-Most use in-memory OpenTelemetry exporters; `tests/test_otlp_http.py` also drives real OTLP/HTTP exporters against a loopback HTTP server on `127.0.0.1`, `tests/test_exporter_wiring.py` checks the real exporter-building path with mocked HTTP/gRPC exporter classes, and `tests/test_propagation.py` restores captured headers in a fresh Python child process. The suite covers YAML loading, Java parity, and loader schema negatives; signal names, traces, extension rules, metrics and dimensions, logs and redaction; the standard-library logging handler (marker filtering, attribute extraction, severity mapping, trace context selection, and failure isolation); config resolution and diagnostics; PEM/DER certificates and temporary-file cleanup; exporter selection, headers, timeouts, and TLS argument wiring; OTLP/HTTP failure and recovery; flush hard timeouts, exporter updates and close races; instance identity; trace propagation (including wrap helpers and the cross-process task-context restore); stream cancellation; and the `set_enabled` runtime gate.
+The core suite is self-contained and most tests use in-memory OpenTelemetry exporters; `tests/test_otlp_http.py` also drives real OTLP/HTTP exporters against a loopback HTTP server on `127.0.0.1`, `tests/test_exporter_wiring.py` checks the real exporter-building path with mocked HTTP/gRPC exporter classes, and `tests/test_propagation.py` restores captured headers in a fresh Python child process. The suite covers YAML loading, Java parity, and loader schema negatives; signal names, traces, extension rules, metrics and dimensions, logs and redaction; the standard-library logging handler (marker filtering, attribute extraction, severity mapping, trace context selection, and failure isolation); config resolution and diagnostics; PEM/DER certificates and temporary-file cleanup; exporter selection, headers, timeouts, and TLS argument wiring; OTLP/HTTP failure and recovery; flush hard timeouts, exporter updates and close races; instance identity; trace propagation (including wrap helpers and the cross-process task-context restore); stream cancellation; and the `set_enabled` runtime gate. It also covers the offline integration-smoke support logic, including the authentication gateway and hanging-server helper.
 
-With the adapter, its test dependencies, and the core SDK installed, also run the adapter suite (52 tests at this branch):
+With the adapter, its test dependencies, and the core SDK installed, also run the adapter suite:
 
 ```powershell
 $env:PYTHONPATH = "$PWD\a2a\src"
 .\.venv\Scripts\python.exe -m unittest discover -s a2a\tests -v
 ```
 
-The tests do not establish end-to-end delivery to a real Collector or backend, and they do not perform real gRPC or TLS handshakes. See [integration coverage](integration-coverage.md) for the exact boundary and [operations](operations.md) for deployment verification.
+The offline tests do not establish end-to-end delivery to a real Collector or backend and do not perform real gRPC or TLS handshakes. The optional [integration smoke tests](integration-smoke.md) run the real SDK against a Dockerized Collector (plaintext, server TLS, and mTLS over OTLP HTTP/protobuf and gRPC, plus authenticated HTTP through a local TLS gateway with a Bearer token and a custom header), exercise negative TLS/mTLS and flush-deadline behavior, and run a real `a2a-sdk` HTTP client/server; they still do not validate the target backend or production authentication. See [integration coverage](integration-coverage.md) for the exact offline boundary and [operations](operations.md) for deployment verification.
 
 ## 8. Commits and pull requests
 

@@ -6,16 +6,21 @@ is not a claim of end-to-end delivery to a real OpenTelemetry Collector,
 storage backend, or external A2A peer. This page covers Python only; the Java
 SDK documents its own integration coverage in its design docs.
 
+The offline `unittest` suites described below are separate from the opt-in
+[integration smoke tests](integration-smoke.md), which run the real SDK and a
+local `a2a-sdk` HTTP server/client against a Dockerized Collector. The smoke
+scripts are not part of `unittest discover -s tests`.
+
 ## Test suites
 
-| Suite | Command (from the repository root) | Tests at this branch | Requirements |
-|---|---|---|---|
-| Core SDK | `.venv\Scripts\python.exe -m unittest discover -s tests` | 160 | stdlib `unittest`; in-memory exporters, a loopback HTTP server, and mocked gRPC exporter classes. No external network. |
-| A2A adapter | `$env:PYTHONPATH = "$PWD\a2a\src"; .venv\Scripts\python.exe -m unittest discover -s a2a\tests` | 52 | The adapter and its test dependencies from `a2a/` (installed `a2a-sdk` 1.4.1 and the core SDK); in-memory exporters and a fake client transport. No external network. |
+| Suite | Command (from the repository root) | Requirements |
+|---|---|---|
+| Core SDK | `.venv\Scripts\python.exe -m unittest discover -s tests` | stdlib `unittest`; in-memory exporters, a loopback HTTP server, and mocked gRPC exporter classes. No external network. |
+| A2A adapter | `$env:PYTHONPATH = "$PWD\a2a\src"; .venv\Scripts\python.exe -m unittest discover -s a2a\tests` | The adapter and its test dependencies from `a2a/` (installed `a2a-sdk` 1.4.1 and the core SDK); in-memory exporters and a fake client transport. No external network. |
 
 Both suites also pass the lint check
-`.venv\Scripts\ruff.exe check src tests a2a/src a2a/tests examples`. The counts
-above describe this branch; run discovery to get the current count. The
+`.venv\Scripts\ruff.exe check src tests a2a/src a2a/tests examples`. Run the
+commands above to get the current test counts for this branch. The
 adapter package has not been separately published to PyPI yet; install it from
 `a2a/` for local testing.
 
@@ -33,6 +38,7 @@ adapter package has not been separately published to PyPI yet; install it from
 | Exporter selection and wiring | `tests/test_exporter_wiring.py` (7) | Mocked HTTP and gRPC exporter classes; no sockets | The SDK's real exporter-building path selects HTTP/protobuf or gRPC exporters, computes the per-signal HTTP endpoints, and passes endpoint, headers, timeout, and TLS arguments through. For gRPC it checks the channel credentials built from the root certificate, client key, and certificate chain, and the plaintext case. It also covers exporter construction failure cleanup and rejected protocol values. |
 | OTLP/HTTP delivery and recovery | `tests/test_otlp_http.py` (2) | Real OTLP/HTTP exporters against a `ThreadingHTTPServer` bound to `127.0.0.1` on an ephemeral port | A real local HTTP exchange: trace, metric, and log requests are POSTed to `/v1/traces`, `/v1/metrics`, and `/v1/logs` with the configured header and protobuf content type. A second test returns HTTP 500 from the local server, then 200: it asserts `flush()` and `export_failure_counts()` report the per-signal failures, and that a later successful export recovers without rewriting the failure count. The server only records requests and returns a status; it does not parse OTLP protobuf or store data. |
 | Runtime lifecycle and diagnostics | `tests/test_sdk_runtime.py` (17) | In-memory and fake exporters | Start/close, `flush()` hard timeout, `update_exporters()`, the enabled switch, per-signal export failure counters, histogram aggregation and the `TraceBasedExemplarFilter`, cancellation processor ordering, zero timeouts, and instrumentation scope names. `test_instrumentation_scope_names_match_java` asserts the trace, metric, and log scope name `a2at.observability`. |
+| Offline integration-smoke helpers | `tests/test_integration_smoke.py` (25) | Pure Python helpers; no Docker, OpenSSL, or network | Collector configuration generation and security modes; OTLP JSON and in-memory payload validation for spans, logs, metrics, exemplars, and propagation; TLS certificate generation through OpenSSL; authentication-gateway enforcement; and hanging-server and negative-check helper logic used by the opt-in smoke scripts. |
 | Instance identity | `tests/test_instance_identity.py` (4) | In-memory exporters | Provider identity, `service.instance.id` precedence and encoding rules, `service.name` override, and invalid-resource fallback. |
 
 ## A2A adapter coverage
@@ -58,35 +64,45 @@ scopes, and the core runtime test asserts the scope for the core providers.
 
 [`examples/local-collector/`](../../examples/local-collector/) contains a
 minimal Collector configuration (OTLP receiver plus debug exporter) for
-printing exports locally. It is an example only: no automated test starts a
-Collector, and it provides no storage, dashboards, or query backend. The
+printing exports locally. It is an example only: the offline unit tests do not
+start a Collector, the opt-in integration smoke tests use their own Collector
+configurations, and it provides no storage, dashboards, or query backend. The
 business metrics formulas in [Business Metrics View](business-metrics-view.md)
 are likewise query examples, not bundled dashboards.
 
 ## What is not covered
 
-- **No real Collector or backend.** No test starts an OpenTelemetry Collector,
-  Prometheus, Jaeger, OpenSearch, or a dashboard/query service. Collector
-  parsing, retry/queue behavior, retention, and end-to-end delivery are out of
-  scope. The local HTTP test returns an empty success body; it does not prove
-  Collector acceptance.
-- **No real gRPC or TLS transport.** gRPC exporter selection and TLS arguments
-  are verified with mocked exporter classes. No test performs a gRPC call, a
-  TLS handshake, server-certificate verification, or mTLS against a real
-  endpoint. The local HTTP test is plaintext loopback only. Certificate tests
-  cover file parsing and exporter construction, not handshake behavior.
-- **Limited network failure modeling.** The failure test uses HTTP 500 and then
-  recovery for one flush each. DNS errors, connection resets, request
-  timeouts, partial signal failures over the wire, retry/backoff timing,
-  Collector restarts, and clock skew are not exercised.
+- **The offline suites do not cover a real Collector or backend.** No offline
+  unit test starts an OpenTelemetry Collector, Prometheus, Jaeger, OpenSearch,
+  or a dashboard/query service. The opt-in integration smoke tests exercise a
+  Dockerized Collector for OTLP delivery modes, but Collector pipelines,
+  retry/queue behavior, retention, target-backend queries, and end-to-end
+  delivery remain deployment responsibilities. The loopback HTTP unit test
+  returns an empty success body and does not prove Collector acceptance.
+- **The offline suites do not cover real gRPC or TLS transport.** gRPC
+  exporter selection and TLS arguments are verified with mocked exporter
+  classes; the loopback HTTP unit test is plaintext only, and certificate tests
+  cover file parsing and exporter construction rather than handshake behavior.
+  The opt-in integration smoke tests exercise real Collector handshakes over
+  server TLS, mTLS, and HTTP gRPC with negative checks, but a real backend or
+  production gateway is not validated.
+- **Limited offline network failure modeling.** The offline failure test uses
+  HTTP 500 and then recovery for one flush each. DNS errors, connection resets,
+  partial signal failures over the wire, retry/backoff timing, Collector
+  restarts, and clock skew are not exercised by the unit suite. The opt-in
+  integration smoke tests add a flush-deadline check against a hanging
+  endpoint, but that is not a substitute for retry/backoff or production
+  network-failure testing.
 - **No real webhook or task store.** `TaskTraceContext` is validated across
   threads and into a fresh Python child process with captured headers. Real
   database persistence, webhook authentication, task lookup/matching, replay,
   expiry, and idempotency remain host responsibilities and are not tested.
-- **No external A2A peer.** Adapter client and server behavior is tested
-  in-process with the installed official `a2a-sdk` 1.4.1 and a fake transport.
-  Real HTTP/gRPC A2A transport, third-party agents, and cross-language
-  interoperability are not covered.
+- **No external third-party A2A peer.** Offline adapter client and server
+  behavior is tested in-process with the installed official `a2a-sdk` 1.4.1
+  and a fake transport. The opt-in integration smoke tests add a local real
+  `a2a-sdk` HTTP client/server round trip and streaming check, but third-party
+  agents, production HTTP/gRPC transport, and cross-language interoperability
+  are not covered.
 - **No Java runtime comparison.** `test_signal_definitions.py` compares bundled
   YAML with the Java resources only when a sibling Java checkout is available;
   it is skipped otherwise. There is no cross-language runtime or wire-level

@@ -252,7 +252,15 @@ python -m pip install -e .
 git diff --check
 ```
 
-多数使用内存 OpenTelemetry Exporter；`tests/test_otlp_http.py` 还使用真实 OTLP/HTTP Exporter 对接回环 HTTP 服务器，`tests/test_exporter_wiring.py` 用被 mock 的 HTTP/gRPC Exporter 类检查真实 Exporter 构建路径，`tests/test_propagation.py` 在全新 Python 子进程中恢复捕获的 Header。测试覆盖 YAML 加载、Java parity 与加载器 schema 负向规则；信号名称、Trace 与扩展规则、Metric 与维度、Log 与脱敏；标准库 logging handler（marker 过滤、属性提取、级别映射、Trace 上下文选择与故障隔离）；配置解析与诊断；PEM/DER 证书及临时文件清理；Exporter 选择、Header、超时与 TLS 装配；OTLP/HTTP 失败与恢复；flush 硬超时、Exporter 更新与关闭竞态；实例标识；Trace 传播（包括 wrap 辅助方法与跨进程任务上下文恢复）；流取消；以及 `set_enabled` 运行时开关。
+核心 unittest 套件自包含，多数测试使用内存 OpenTelemetry Exporter；`tests/test_otlp_http.py` 还使用真实 OTLP/HTTP Exporter 对接回环 HTTP 服务器，`tests/test_exporter_wiring.py` 用被 mock 的 HTTP/gRPC Exporter 类检查真实 Exporter 构建路径，`tests/test_propagation.py` 在全新 Python 子进程中恢复捕获的 Header。测试覆盖 YAML 加载、Java parity 与加载器 schema 负向规则；信号名称、Trace 与扩展规则、Metric 与维度、Log 与脱敏；标准库 logging handler（marker 过滤、属性提取、级别映射、Trace 上下文选择与故障隔离）；配置解析与诊断；PEM/DER 证书及临时文件清理；Exporter 选择、Header、超时与 TLS 装配；OTLP/HTTP 失败与恢复；flush 硬超时、Exporter 更新与关闭竞态；实例标识；Trace 传播（包括 wrap 辅助方法与跨进程任务上下文恢复）；流取消；以及 `set_enabled` 运行时开关。此外还覆盖集成冒烟脚本的离线支撑逻辑，包括认证网关与挂起服务端辅助逻辑。
+
+可选的真实链路集成冒烟检查会用真实 Docker 化 OpenTelemetry Collector 与真实 `a2a-sdk` HTTP 服务端/客户端运行 SDK；这些检查不在离线套件中。准备好 Docker、OpenSSL 以及可选的 A2A 依赖后执行：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\integration_smoke.py all
+```
+
+Collector 组合矩阵（明文、服务端 TLS 与 mTLS，覆盖 OTLP HTTP/protobuf 与 gRPC）、经本地 TLS 网关的认证 HTTP 模式（Bearer token 加自定义 `x-openan-api-key` Header，并覆盖被拒绝的凭据）、TLS/mTLS 负向检查、flush 截止时间检查、A2A 流式检查、选项与清理行为见[集成冒烟测试指南](doc/zh/集成冒烟测试.md)。`examples/collector_tls.py` 与示例 Collector YAML 展示了真实部署中的 TLS、mTLS 与 Header 配置方式。
 
 安装适配器、其测试依赖与核心 SDK 后，运行适配器套件（本分支 52 个测试）：
 
