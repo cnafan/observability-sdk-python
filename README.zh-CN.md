@@ -137,7 +137,7 @@ with ObservabilitySdk.start() as sdk:
 
 ## 可选 A2A 适配包
 
-仓库内的可选包 `openan-observability-sdk-a2a` 基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：它在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装，并在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册。完整配置、Scope 行为、属性映射与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。适配包源码与测试位于仓库的 `a2a/` 目录。
+仓库内的可选包 `openan-observability-sdk-a2a` 支持两种观测路径。对官方内置 `a2a-sdk` 客户端与请求处理器，它基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。对不经过该插件的自定义 `ClientTransport` 与 `RequestHandler`，`observe_a2a_transport` 与 `observe_a2a_request_handler` 返回持有主 Span 并输出相同 OpenAN 遥测的包装器。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装；插件路径在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册，自定义实现则用工厂函数包装。完整配置、Scope 行为、属性映射、包装器语义与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。 适配包源码与测试位于仓库的 `a2a/` 目录。
 
 ## Trace Context 传播
 
@@ -266,7 +266,7 @@ git diff --check
 
 Collector 组合矩阵（明文、服务端 TLS 与 mTLS，覆盖 OTLP HTTP/protobuf 与 gRPC）、经本地 TLS 网关的认证 HTTP 模式（Bearer token 加自定义 `x-openan-api-key` Header，并覆盖被拒绝的凭据）、TLS/mTLS 负向检查、flush 截止时间检查、A2A 流式检查、选项与清理行为见[集成冒烟测试指南](doc/zh/集成冒烟测试.md)。`examples/collector_tls.py` 与示例 Collector YAML 展示了真实部署中的 TLS、mTLS 与 Header 配置方式。
 
-安装适配器、其测试依赖与核心 SDK 后，运行适配器套件（本分支 52 个测试）：
+安装适配器、其测试依赖与核心 SDK 后，运行适配器套件（本分支 84 个测试）：
 
 ```powershell
 $env:PYTHONPATH = "$PWD\a2a\src"

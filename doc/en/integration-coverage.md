@@ -44,9 +44,9 @@ adapter package has not been separately published to PyPI yet; install it from
 ## A2A adapter coverage
 
 The adapter is exercised in-process with the real official `a2a-sdk` plugin and
-proto types, an in-memory `Telemetry` pipeline, and a fake `ClientTransport`
-for client calls. It does not start a real network server or call a real A2A
-peer.
+proto types, an in-memory `Telemetry` pipeline, a fake `ClientTransport` for
+client calls, and in-process handler calls for the standalone wrappers. It
+does not start a real network server or call a real A2A peer.
 
 | Area | Test module (tests) | What is exercised |
 |---|---|---|
@@ -54,11 +54,14 @@ peer.
 | Options and safety | `a2a/tests/test_options.py` (12) | Attribute providers, response observers, borrowed-span handle safety, disabled SDK / official plugin behavior, unknown methods, enrichment of every canonical operation, and cleanup of per-call state and context. |
 | Client | `a2a/tests/test_client.py` (14) | Factory order (official plugin then enrichment), provider handoff, global registration timing, unary success/error/cancellation, stream event and end children, duration metrics recorded once, stream errors and cancellation, and early stream close. |
 | Server | `a2a/tests/test_server.py` (10) | Standalone incoming W3C parent, reuse of official HTTP/gRPC transport spans without creating duplicates, server stream event and end children, subscription naming, error and cancellation behavior, attribute provider and observer safety, and that servers record no duration metrics. |
+| Transport and handler wrappers | `a2a/tests/test_wrappers.py` (19), `a2a/tests/test_wrappers_server.py` (13) | Factory and constructor validation; wrapper-owned unary and streaming spans; W3C propagation over HTTP headers and gRPC metadata; canonical operation mapping; early-closed delegate streams, errors, and cancellation; client-only duration metrics; attribute providers and response observers; disabled-SDK pass-through; and the client-only `GetExtendedAgentCard` server pass-through. |
 
 The official plugin owns main spans, so those keep the official scope
 `a2a-python-sdk.otel`; the enrichment spans and metrics added by the SDK use
-`a2at.observability`. Adapter tests assert the enrichment span and metric
-scopes, and the core runtime test asserts the scope for the core providers.
+`a2at.observability`. The standalone wrappers own their main spans and also use
+`a2at.observability`. Adapter tests assert the enrichment and wrapper span and
+metric scopes, and the core runtime test asserts the scope for the core
+providers.
 
 ## Local example
 

@@ -139,7 +139,7 @@ When the official A2A implementation owns the span, enrich it with `observe.enri
 
 ## Optional A2A adapter
 
-The optional in-repository package `openan-observability-sdk-a2a` builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it. It adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, and limitations. The adapter sources and tests live under `a2a/` in this repository.
+The optional in-repository package `openan-observability-sdk-a2a` supports two observation paths. For the built-in `a2a-sdk` client and request handler, it builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it: it adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. For custom `ClientTransport` and `RequestHandler` implementations that bypass the plugin, `observe_a2a_transport` and `observe_a2a_request_handler` return wrappers that own the main span and emit the same OpenAN telemetry. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2` for the plugin path, or wrap custom implementations with the factory functions. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, wrapper semantics, and limitations. The adapter sources and tests live under `a2a/` in this repository.
 
 ## Trace context propagation
 
@@ -268,7 +268,7 @@ The optional real integration smoke checks run the SDK against a Dockerized Open
 
 See the [integration smoke guide](doc/en/integration-smoke.md) for the Collector matrix (plaintext, server TLS, and mTLS over OTLP HTTP/protobuf and gRPC), the authenticated HTTP mode through a local TLS gateway (Bearer token plus a custom `x-openan-api-key` header, with rejected-credential checks), negative TLS/mTLS checks, the flush-deadline check, the A2A streaming check, options, and cleanup behavior. `examples/collector_tls.py` and the example Collector YAML files show how to configure TLS, mTLS, and headers for a real deployment.
 
-With the adapter, its test dependencies, and the core SDK installed, run the adapter suite (52 tests at this branch):
+With the adapter, its test dependencies, and the core SDK installed, run the adapter suite (84 tests at this branch):
 
 ```powershell
 $env:PYTHONPATH = "$PWD\a2a\src"
