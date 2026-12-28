@@ -80,7 +80,7 @@ are likewise query examples, not bundled dashboards.
   timeouts, partial signal failures over the wire, retry/backoff timing,
   Collector restarts, and clock skew are not exercised.
 - **No real webhook or task store.** `TaskTraceContext` is validated across
-  threads and into fresh Python child processes with captured headers. Real
+  threads and into a fresh Python child process with captured headers. Real
   database persistence, webhook authentication, task lookup/matching, replay,
   expiry, and idempotency remain host responsibilities and are not tested.
 - **No external A2A peer.** Adapter client and server behavior is tested
