@@ -305,8 +305,25 @@ class TraceSignalTest(unittest.TestCase):
             self.assertIn("reason=UNKNOWN_SIGNAL", text)
             self.assertIn("reason=INVALID_ATTRIBUTE", text)
             self.assertIn("reason=INVALID_TYPE", text)
-            self.assertNotIn("secret", text)
-            self.assertNotIn("private", text)
+            # Identifiers name the rejected call; caller-provided values never appear.
+            self.assertIn('Observation trace rejected reason=UNKNOWN_SIGNAL name="secret-unknown-signal"', text)
+            self.assertIn(
+                'Observation trace rejected reason=INVALID_ATTRIBUTE name="SendMessage" '
+                'attribute="secret-unknown-key"',
+                text,
+            )
+            self.assertIn(
+                'Observation span attributes rejected reason=INVALID_ATTRIBUTE attribute="secret-unknown-key"',
+                text,
+            )
+            self.assertIn(
+                'Observation metric rejected reason=INVALID_TYPE name="task.count" attribute="task.type"',
+                text,
+            )
+            self.assertIn("Observation general_log rejected reason=INVALID_TYPE", text)
+            self.assertNotIn("private-value", text)
+            self.assertNotIn("private-body", text)
+            self.assertNotIn("task.type=12", text)
 
     def test_rejected_handle_preserves_current_context(self):
         with MemoryTelemetry() as telemetry:
