@@ -348,6 +348,20 @@ class TraceSignalTest(unittest.TestCase):
             self.assertEqual(parent.span_context.span_id, spans[1].parent.span_id)
             self.assertEqual(parent.span_context.span_id, log.span_id)
 
+    def test_unknown_signal_name_is_reported_before_kind(self):
+        # A mistyped A2A name falls into the catalog lookup path; the kind must
+        # not be rejected first, because the name is the actual problem.
+        with MemoryTelemetry() as telemetry:
+            observe = telemetry.observe
+            with self.assertLogs("openan_observability_sdk", level="WARNING") as captured:
+                observe.trace("SendMessag", SignalKind.CLIENT, TASK).end()
+                observe.trace("SendMessag", SignalKind.INTERNAL, {}).end()
+            self.assertEqual(2, len(captured.output))
+            for line in captured.output:
+                self.assertIn('reason=UNKNOWN_SIGNAL name="SendMessag"', line)
+                self.assertNotIn("INVALID_KIND", line)
+            self.assertEqual([], telemetry.spans())
+
     def test_span_error_and_context_manager_semantics(self):
         with MemoryTelemetry(redact=True) as telemetry:
             observe = telemetry.observe
