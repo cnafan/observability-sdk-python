@@ -34,7 +34,7 @@ The package uses OpenTelemetry Python for signal APIs and OTLP exporters. It sup
 | `src/openan_observability_sdk/a2a_stream_cancellation.py` | `A2AStreamCancellation` span processor |
 | `src/openan_observability_sdk/config/` | Packaged A2A-T, workflow, and agent definitions |
 | `tests/` | Self-contained unittest suite using in-memory exporters, mocked exporter wiring, and a loopback OTLP/HTTP server |
-| `a2a/` | Optional adapter for the official experimental A2A plugin path and standalone transport/handler wrappers, with its own tests |
+| `a2a/` | Optional adapter built on the official experimental A2A plugin, with its own tests |
 | `examples/` | Runnable workflow/agent and HTTP propagation examples, plus a minimal local Collector configuration |
 | `doc/` | English and Chinese API, development, configuration, signal catalog, OTel mapping, operations, and durable-task documentation |
 
@@ -130,7 +130,7 @@ git diff --check
 
 Most use in-memory OpenTelemetry exporters; `tests/test_otlp_http.py` also drives real OTLP/HTTP exporters against a loopback HTTP server on `127.0.0.1`, `tests/test_exporter_wiring.py` checks the real exporter-building path with mocked HTTP/gRPC exporter classes, and `tests/test_propagation.py` restores captured headers in a fresh Python child process. The suite covers YAML loading, Java parity, and loader schema negatives; signal names, traces, extension rules, metrics and dimensions, logs and redaction; the standard-library logging handler (marker filtering, attribute extraction, severity mapping, trace context selection, and failure isolation); config resolution and diagnostics; PEM/DER certificates and temporary-file cleanup; exporter selection, headers, timeouts, and TLS argument wiring; OTLP/HTTP failure and recovery; flush hard timeouts, exporter updates and close races; instance identity; trace propagation (including wrap helpers and the cross-process task-context restore); stream cancellation; and the `set_enabled` runtime gate.
 
-With the adapter, its test dependencies, and the core SDK installed, also run the adapter suite (84 tests at this branch):
+With the adapter, its test dependencies, and the core SDK installed, also run the adapter suite (52 tests at this branch):
 
 ```powershell
 $env:PYTHONPATH = "$PWD\a2a\src"
@@ -138,7 +138,6 @@ $env:PYTHONPATH = "$PWD\a2a\src"
 ```
 
 The tests do not establish end-to-end delivery to a real Collector or backend, and they do not perform real gRPC or TLS handshakes. See [integration coverage](integration-coverage.md) for the exact boundary and [operations](operations.md) for deployment verification.
-
 
 ## 8. Commits and pull requests
 
