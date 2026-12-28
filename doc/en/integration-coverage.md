@@ -13,14 +13,14 @@ scripts are not part of `unittest discover -s tests`.
 
 ## Test suites
 
-| Suite | Command (from the repository root) | Tests at this branch | Requirements |
-|---|---|---|---|
-| Core SDK | `.venv\Scripts\python.exe -m unittest discover -s tests` | 185 | stdlib `unittest`; in-memory exporters, a loopback HTTP server, and mocked gRPC exporter classes. No external network. |
-| A2A adapter | `$env:PYTHONPATH = "$PWD\a2a\src"; .venv\Scripts\python.exe -m unittest discover -s a2a\tests` | 52 | The adapter and its test dependencies from `a2a/` (installed `a2a-sdk` 1.4.1 and the core SDK); in-memory exporters and a fake client transport. No external network. |
+| Suite | Command (from the repository root) | Requirements |
+|---|---|---|
+| Core SDK | `.venv\Scripts\python.exe -m unittest discover -s tests` | stdlib `unittest`; in-memory exporters, a loopback HTTP server, and mocked gRPC exporter classes. No external network. |
+| A2A adapter | `$env:PYTHONPATH = "$PWD\a2a\src"; .venv\Scripts\python.exe -m unittest discover -s a2a\tests` | The adapter and its test dependencies from `a2a/` (installed `a2a-sdk` 1.4.1 and the core SDK); in-memory exporters and a fake client transport. No external network. |
 
 Both suites also pass the lint check
-`.venv\Scripts\ruff.exe check src tests a2a/src a2a/tests examples`. The counts
-above describe this branch; run discovery to get the current count. The
+`.venv\Scripts\ruff.exe check src tests a2a/src a2a/tests examples`. Run the
+commands above to get the current test counts for this branch. The
 adapter package has not been separately published to PyPI yet; install it from
 `a2a/` for local testing.
 

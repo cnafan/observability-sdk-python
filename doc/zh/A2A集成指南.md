@@ -286,7 +286,7 @@ unary 操作不会产生 `-event` 或 `-end` 子 Span。响应为最终响应时
 - 不要在组合管理器之外再注册第二个官方 `OpenTelemetryPlugin`，也不要同时启用 legacy A2A tracing。官方插件在构造时会关闭 legacy tracing。
 - 映射有意忽略消息正文、artifact 内容、推送通知 URL 与 token 以及认证请求头。应用回调会接收原始协议请求和响应载荷，需自行妥善处理这些数据。
 
-适配包测试位于 `a2a/tests`，在进程内使用已安装的 `a2a-sdk` 1.4.1 插件与 proto 类型、内存 OpenTelemetry Exporter 和假客户端传输；它们不启动网络服务器，也不调用外部 A2A 对端。自包含的核心测试套件使用 `python -m unittest discover -s tests` 运行。安装适配器、其测试依赖与核心 SDK 后，可使用以下命令运行适配包测试：
+适配包测试位于 `a2a/tests`；核心测试套件使用 `python -m unittest discover -s tests` 运行。适配器测试在进程内使用已安装的 `a2a-sdk` 1.4.1 插件与 proto 类型、内存 OpenTelemetry Exporter 和假客户端传输；它们不启动网络服务器，也不调用外部 A2A 对端。安装适配器、其测试依赖与核心 SDK 后，可使用以下命令运行：
 
 ```powershell
 $env:PYTHONPATH = 'a2a/src'
