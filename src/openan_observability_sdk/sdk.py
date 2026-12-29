@@ -360,7 +360,7 @@ class ObservabilitySdk:
         optional detail that never contains option values.
         """
 
-        if config is None:
+        if not isinstance(config, SdkConfig):
             return self._reject_update("INVALID_CONFIG", 'the update must be an "SdkConfig"')
         with self._state_lock:
             if self._closed:

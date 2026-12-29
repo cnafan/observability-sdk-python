@@ -282,9 +282,12 @@ class SdkRuntimeTest(unittest.TestCase):
 
             with self.assertLogs("openan_observability_sdk", level="WARNING") as captured:
                 self.assertFalse(sdk.update_exporters(None))
+                self.assertFalse(sdk.update_exporters("http://localhost:4317"))
                 self.assertFalse(sdk.update_exporters(base_config(endpoint="ftp://localhost:4317")))
             self.assertEqual(
                 [
+                    'Observation exporter update failed reason=INVALID_CONFIG '
+                    'the update must be an "SdkConfig"',
                     'Observation exporter update failed reason=INVALID_CONFIG '
                     'the update must be an "SdkConfig"',
                     "Observation exporter update failed reason=INVALID_CONFIG ValueError: "
